@@ -1,0 +1,78 @@
+{
+  "name": "halftone-agent",
+  "version": "1.0.0",
+  "description": "A customizable AI agent app that runs on your computer with your own Claude API key.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node server/index.ts",
+    "dev": "node --watch server/index.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "tsc --noEmit",
+    "desktop": "node desktop/build.ts && electron .",
+    "dist": "node desktop/build.ts && electron-builder --publish never"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fontsource-variable/cinzel": "^6.0.1",
+    "@fontsource-variable/exo-2": "^6.0.2",
+    "@fontsource-variable/fredoka": "^6.0.1",
+    "@fontsource-variable/pixelify-sans": "^6.0.1",
+    "@fontsource/patrick-hand": "^6.0.2",
+    "@fontsource/vt323": "^6.0.2",
+    "ajv": "^8.21.0",
+    "dompurify": "^3.5.2",
+    "esbuild": "^0.28.2",
+    "marked": "^18.4.5",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.1.2"
+  },
+  "productName": "Halftone",
+  "author": "Halftone contributors",
+  "main": "dist/main.mjs",
+  "build": {
+    "appId": "io.github.halftone-agent",
+    "productName": "Halftone",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "!node_modules"
+    ],
+    "icon": "dist/icon.png",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Halftone-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    },
+    "electronLanguages": [
+      "en-US"
+    ]
+  }
+}
