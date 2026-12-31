@@ -4,10 +4,12 @@ import { THEMES, wear } from "../shared/look.ts";
 import { anyRunning, call, forgetChat, getLive, openChat, sendMessage, setOnLook, setOnMoment, watchLive, type Agent, type Appearance, type AppState, type ChatInfo, type Outgoing } from "./api.ts";
 import { Chat } from "./chat.tsx";
 import { fileName, saveFile } from "./files.ts";
+import { exportChats, ImportPanel } from "./import.tsx";
 import { applyLook, Backdrop, chime, Cursor, Emblem, lookFor, useDark, useMotion } from "./look.tsx";
 import { AgentPanel, QuickMenu, Settings, type Command } from "./panels.tsx";
 
-type Open = { kind: "settings"; key?: boolean } | { kind: "agent"; agent?: Agent } | { kind: "quick" } | undefined;
+type Open = { kind: "settings"; key?: boolean } | { kind: "agent"; agent?: Agent } | { kind: "quick" } | { kind: "import" } | undefined;
+const LISTED = 60;
 
 function App() {
   const [state, setState] = useState<AppState>();
@@ -29,7 +31,9 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
   const [, redraw] = useState(0);
   const file = useRef<HTMLInputElement>(null);
   const saveLook = useRef(0);
-  const [undo, setUndo] = useState<{ text: string; a: Appearance }>();
+  const undoLook = useRef<(a: Appearance) => void>(() => {});
+  const [listed, setListed] = useState(LISTED);
+  const [undo, setUndo] = useState<{ text: string; run: () => void }>();
   const fail = (e: Error) => setProblem(e.message);
 
   const agent = state.agents.find((a) => a.id === agentId) ?? state.agents[0];
@@ -48,11 +52,11 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
     return () => removeEventListener("keydown", key);
   }, []);
 
-  const pickAgent = (id: string) => { setAgentId(id); setChatId(undefined); setProblem(""); };
+  const pickAgent = (id: string) => { setAgentId(id); setChatId(undefined); setProblem(""); setListed(LISTED); };
   const pickChat = (id: string) => { setChatId(id); setMenu(false); setProblem(""); openChat(id).catch(fail); };
   const newChat = () => { setChatId(undefined); setMenu(false); };
   const send = async (m: Outgoing) => {
-    setProblem("");
+    setProblem(""); setUndo(undefined); // undoing an import now would delete the new message too
     try {
       let id = chatId;
       if (!id) {
@@ -80,16 +84,19 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
     } catch (e) { fail(e as Error); }
   };
   const setLook = (a: Appearance, note = "") => {
-    setUndo(note ? { text: note, a: state.appearance } : undefined);
+    const before = state.appearance;
+    setUndo(note ? { text: note, run: () => undoLook.current(before) } : undefined);
     setState({ ...state, appearance: a });
     clearTimeout(saveLook.current);
     saveLook.current = window.setTimeout(() => call("PUT", "appearance", a).catch(fail), 250);
   };
+  undoLook.current = setLook; // so Undo works from the newest state, not the one it was made in
   const pickTheme = (id: string) => setLook(wear(state.appearance, id), "Theme changed.");
   setOnLook((a) => {
     clearTimeout(saveLook.current); // the agent's change is the newer one
     setState({ ...state, appearance: a, agents: state.agents.map((x) => (x.id === agent?.id ? { ...x, theme: "" } : x)) });
-    setUndo({ text: `${agent?.name} changed the look.`, a: state.appearance });
+    const before = state.appearance;
+    setUndo({ text: `${agent?.name} changed the look.`, run: () => undoLook.current(before) });
   });
   useEffect(() => { const t = setTimeout(() => setUndo(undefined), 12000); return () => clearTimeout(t); }, [undo]);
   const importFile = async (f?: File) => {
@@ -103,6 +110,21 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
       setOpen({ kind: "agent", agent: a }); // so you can read what you imported before using it
     } catch (e) { fail(e as Error); }
   };
+  const imported = async (added: ChatInfo[], trouble = "") => {
+    setOpen(undefined);
+    try {
+      await reload();
+      const newest = added.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a));
+      setAgentId(newest.agentId);
+      pickChat(newest.id);
+      setProblem(trouble);
+      setUndo({ text: added.length === 1 ? "Chat imported." : `${added.length} chats imported.`, run: async () => {
+        setUndo(undefined); setChatId(undefined);
+        try { for (const c of added) { await call("DELETE", `chats/${c.id}`); forgetChat(c.id); } } catch (e) { fail(e as Error); }
+        await reload().catch(fail);
+      } });
+    } catch (e) { fail(e as Error); }
+  };
   const chat = state.chats.find((c) => c.id === chatId);
   const exportChat = () => {
     const text = (getLive(chatId!)?.items ?? []).flatMap((i) => i.kind === "user" ? [`**You:** ${[...(i.files ?? []).map((f) => `[${f.name}]`), i.text].join(" ")}`] : i.kind === "text" ? [`**${agent.name}:** ${i.text}`] : []).join("\n\n");
@@ -114,6 +136,8 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
     { group: "Action", name: "New agent", run: () => setOpen({ kind: "agent" }) },
     ...(agent ? [{ group: "Action", name: `Customize ${agent.name}`, run: () => setOpen({ kind: "agent", agent }) }] : []),
     { group: "Action", name: "Open settings", run: () => setOpen({ kind: "settings" }) },
+    ...(agent ? [{ group: "Action", name: "Import chats from Claude or ChatGPT", run: () => setOpen({ kind: "import" }) }] : []),
+    ...(state.chats.length ? [{ group: "Action", name: "Export all chats", run: () => void exportChats(state.chats).catch(fail) }] : []),
     ...(chat ? [
       { group: "Action", name: "Export this chat", run: exportChat },
       { group: "Action", name: chat.pinned ? "Unpin this chat" : "Pin this chat", run: () => void change(chat.id, { pinned: !chat.pinned }) },
@@ -144,7 +168,7 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
           </div>
           {agent && <>
             <h2>Chats</h2>
-            {chats.map((c) => (
+            {chats.slice(0, listed).map((c) => (
               <div class="chat-row" key={c.id}>
                 {renaming === c.id
                   ? <input class="rename" value={c.title} maxLength={100} aria-label="Chat name" ref={(el) => { if (el && document.activeElement !== el) { el.focus(); el.select(); } }}
@@ -156,7 +180,9 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
                 <button class="remove" title="Delete chat" aria-label={`Delete chat: ${c.title}`} onClick={() => removeChat(c)}>×</button>
               </div>
             ))}
+            {chats.length > listed && <div class="actions"><button class="link" onClick={() => setListed(listed + 200)}>Show more</button></div>}
             {!chats.length && <p class="hint">No chats yet.</p>}
+            <div class="actions"><button class="link" onClick={() => setOpen({ kind: "import" })}>Import chats</button></div>
           </>}
         </div>
         <button class="row" onClick={() => setOpen({ kind: "settings" })}><span class="icon">⚙</span><span class="name">Settings</span>{!state.key.saved && <span class="live" title="API key needed" />}</button>
@@ -172,13 +198,14 @@ function Main({ state, setState, reload }: { state: AppState; setState: (s: AppS
         </header>
         {problem && <p class="error banner" role="alert">{problem} <button class="link" onClick={() => setProblem("")}>Dismiss</button></p>}
         {agent
-          ? <Chat agent={agent} chatId={chatId} hasKey={state.key.saved} prompts={state.prompts} appearance={appearance} look={look} motion={motion} onSend={send} onSettings={() => setOpen({ kind: "settings", key: true })} onEdit={() => setOpen({ kind: "agent", agent })} />
+          ? <Chat agent={agent} chatId={chatId} hasKey={state.key.saved} prompts={state.prompts} appearance={appearance} look={look} motion={motion} onSend={send} onSettings={() => setOpen({ kind: "settings", key: true })} onEdit={() => setOpen({ kind: "agent", agent })} onImport={() => setOpen({ kind: "import" })} />
           : <main class="chat"><div class="empty"><h1>No agents yet</h1><p><button class="solid" onClick={() => setOpen({ kind: "agent" })}>Create an agent</button></p></div></main>}
       </div>
     </div>
     <Cursor kind={appearance.cursor} look={look} motion={motion} />
-    {undo && <div class="toast" role="status">{undo.text} <button class="link" onClick={() => setLook(undo.a)}>Undo</button></div>}
+    {undo && <div class="toast" role="status">{undo.text} <button class="link" onClick={undo.run}>Undo</button></div>}
     {open?.kind === "quick" && <QuickMenu commands={commands()} onClose={() => setOpen(undefined)} />}
+    {open?.kind === "import" && agent && <ImportPanel state={state} agentId={agent.id} onClose={() => setOpen(undefined)} onDone={imported} />}
     {open?.kind === "settings" && <Settings state={state} agentTheme={agent?.theme ?? ""} dark={dark} start={open.key ? "key" : undefined} motion={motion} reload={reload} onAppearance={setLook} onTheme={pickTheme} onPicture={() => setPicture(Date.now())} onClose={() => setOpen(undefined)} />}
     {open?.kind === "agent" && <AgentPanel key={open.agent?.id ?? "new"} state={state} agent={open.agent} onClose={() => setOpen(undefined)}
       onSaved={(a) => { setOpen(undefined); if (a.id !== agent?.id) pickAgent(a.id); reload().catch(fail); }}

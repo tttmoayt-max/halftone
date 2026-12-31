@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { cleanMessages, type SharedChat } from "../shared/chats.ts";
 import { cleanAppearance, isTheme } from "../shared/look.ts";
 
 /** The Claude models offered in the app, with prices in dollars per million tokens. Add a line to offer another. */
@@ -53,6 +54,20 @@ export interface Chat {
   pinned?: boolean;
   usage?: Usage;
   container?: { id: string; expiresAt: string };
+  /** Where an imported chat came from. */
+  imported?: { from: SharedChat["from"]; source: string; at: string };
+}
+export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean; source?: string }
+const infoOf = ({ id, agentId, title, updatedAt, pinned, imported }: Chat): ChatInfo =>
+  ({ id, agentId, title, updatedAt, pinned: !!pinned, ...(imported?.source ? { source: imported.source } : {}) });
+
+/** A chat as it goes into an export: words, pictures and files, without tool steps or thinking. */
+export function shareChat(c: Chat): SharedChat {
+  const messages = c.messages.map((m) => ({
+    role: m.role, // cited answers arrive in pieces, so join them without gaps
+    content: m.role === "assistant" && Array.isArray(m.content) ? m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") : m.content,
+  }));
+  return { title: c.title, from: c.imported?.from ?? "Halftone", source: c.imported?.source || `halftone:${c.id}`, createdAt: c.createdAt, updatedAt: c.updatedAt, messages: cleanMessages(messages) };
 }
 
 const oneOf = <T extends string>(value: unknown, options: readonly T[], fallback: T): T =>
@@ -231,13 +246,19 @@ export class Store {
   }
 
   // Chats
+  private infos?: Promise<Map<string, ChatInfo>>;
+  /** What the chat list needs, read once and then kept up to date, so thousands of chats stay quick. */
+  private chatInfos() {
+    return (this.infos ??= (async () => {
+      const files = (await fs.readdir(path.join(this.dir, "chats"))).filter((f) => f.endsWith(".json"));
+      const all = new Map<string, ChatInfo>();
+      for (let i = 0; i < files.length; i += 50)
+        for (const c of await Promise.all(files.slice(i, i + 50).map((f) => this.read<Chat>(`chats/${f}`).catch(() => undefined)))) if (c) all.set(c.id, infoOf(c));
+      return all;
+    })().catch((e) => { this.infos = undefined; throw e; }));
+  }
   async chats() {
-    const files = (await fs.readdir(path.join(this.dir, "chats"))).filter((f) => f.endsWith(".json"));
-    const chats = await Promise.all(files.map((f) => this.read<Chat>(`chats/${f}`).catch(() => undefined)));
-    return chats
-      .filter((c): c is Chat => !!c)
-      .map(({ id, agentId, title, updatedAt, pinned }) => ({ id, agentId, title, updatedAt, pinned: !!pinned }))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+    return [...(await this.chatInfos()).values()].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
   }
   async chat(id: string) { return ID.test(id) ? this.read<Chat>(`chats/${id}.json`) : undefined; }
   async addChat(agentId: string): Promise<Chat> {
@@ -249,9 +270,26 @@ export class Store {
   /** Pass false for changes, like a new title, that shouldn't move the chat up the list. */
   async saveChat(chat: Chat, moved = true) {
     if (moved) chat.updatedAt = new Date().toISOString();
-    await this.change(() => this.write(`chats/${chat.id}.json`, chat));
+    await this.change(async () => {
+      const infos = await this.chatInfos();
+      await this.write(`chats/${chat.id}.json`, chat);
+      infos.set(chat.id, infoOf(chat));
+    });
+  }
+  async importChat(agentId: string, c: SharedChat): Promise<ChatInfo> {
+    const chat: Chat = {
+      id: randomUUID(), agentId, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, messages: c.messages,
+      imported: { from: c.from, source: c.source, at: new Date().toISOString() },
+    };
+    await this.saveChat(chat, false);
+    return infoOf(chat);
   }
   async removeChat(id: string) {
-    if (ID.test(id)) await this.change(() => fs.rm(path.join(this.dir, "chats", `${id}.json`), { force: true }));
+    if (!ID.test(id)) return;
+    await this.change(async () => {
+      const infos = await this.chatInfos();
+      await fs.rm(path.join(this.dir, "chats", `${id}.json`), { force: true });
+      infos.delete(id);
+    });
   }
 }

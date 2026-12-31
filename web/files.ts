@@ -39,9 +39,9 @@ export async function readUpload(file: File): Promise<Upload> {
   return { name, type: "text/plain", data };
 }
 
-export function saveFile(name: string, text: string, type = "application/json") {
+export function saveFile(name: string, text: string | string[], type = "application/json") {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.href = URL.createObjectURL(new Blob([text].flat(), { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);

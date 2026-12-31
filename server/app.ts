@@ -2,7 +2,8 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Approvals, explainError, fileBlocks, makeClient, rewind, runAgent, toItems, type LiveEvent } from "./agent.ts";
-import { cleanAgent, exportAgent, importAgent, EFFORTS, LENGTHS, MODELS, TONES, type Chat, type Store } from "./store.ts";
+import { cleanShared } from "../shared/chats.ts";
+import { cleanAgent, exportAgent, importAgent, shareChat, EFFORTS, LENGTHS, MODELS, TONES, type Chat, type Store } from "./store.ts";
 import type { Tool } from "./tools.ts";
 
 const MAX_BODY = 2_000_000;
@@ -161,6 +162,16 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       case "GET agents/:id/notes": return store.notes(id);
       case "DELETE agents/:id/notes/:id": await store.removeNote(id, subId); return {};
       case "POST chats": { const raw = await body(req); found(await store.agent(String(raw.agentId)), "agent"); return store.addChat(String(raw.agentId)); }
+      case "POST import-chats": {
+        const raw = await body(req, MAX_FILES);
+        const agentId = found(await store.agent(String(raw.agentId)), "agent").id;
+        const chats = (Array.isArray(raw.chats) ? raw.chats : []).flatMap((c: unknown) => cleanShared(c) ?? []);
+        if (!chats.length) throw new HttpError(400, "There are no chats to import.");
+        const added = [];
+        for (const c of chats) added.push(await store.importChat(agentId, c));
+        return added;
+      }
+      case "GET chats/:id/export": return shareChat(found(await store.chat(id), "chat"));
       case "GET chats/:id": {
         const c = found(await store.chat(id), "chat");
         return { id: c.id, agentId: c.agentId, title: c.title, items: toItems(c.messages), usage: c.usage };

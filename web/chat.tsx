@@ -66,7 +66,7 @@ const money = (d: number) => (d < 0.01 ? "under $0.01" : `about $${d.toFixed(2)}
 
 export function Chat(p: {
   agent: Agent; chatId?: string; hasKey: boolean; prompts: Prompt[]; appearance: Appearance; look: Colors; motion: string;
-  onSend: (m: Outgoing) => void; onSettings: () => void; onEdit: () => void;
+  onSend: (m: Outgoing) => void; onSettings: () => void; onEdit: () => void; onImport: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<Upload[]>([]);
@@ -146,7 +146,7 @@ export function Chat(p: {
               <Emblem kind={p.appearance.emblem} look={p.look} size={230} motion={p.motion} icon={p.agent.icon} />
               <h1>{p.agent.name}</h1>
               {p.hasKey
-                ? <p>Send a message to start, or <button class="link" onClick={p.onEdit}>customize this agent</button>.</p>
+                ? <p>Send a message to start, or <button class="link" onClick={p.onEdit}>customize this agent</button>. You can also <button class="link" onClick={p.onImport}>bring in your chats</button> from Claude or ChatGPT.</p>
                 : <p>Connect your Claude API key to start. <button class="link" onClick={p.onSettings}>Add your key</button></p>}
               {p.hasKey && p.agent.starters.length > 0 && <div class="starters">{p.agent.starters.map((x) => <button key={x} onClick={() => go({ text: x })}>{x}</button>)}</div>}
             </div>

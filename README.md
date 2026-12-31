@@ -10,13 +10,14 @@ A desktop app for customizable AI agents, with themes that change everything abo
 - 19 themes that change the layout, frames, message shapes, fonts, emblem, background and pointer effects, not only the colors: Space, Ocean, Comic book, Old computer, Spellbook, 8-bit quest and more, each in full color or black and white
 - Change any part and save it as your own theme, or tell an agent "make this look like a haunted pirate ship"
 - Give each agent its own theme
+- Bring in your chats from Claude, ChatGPT or another copy of Halftone and pick up where you left off
 - Edit your last message, try an answer again, hear it read aloud, save prompts you reuse (type `/`), and pin, rename and export chats
 - Ctrl+K finds any chat, agent, theme or action
 - Share agents as files, and add your own tools
 
 ## Install
 
-On Windows, download `Halftone-Setup-1.0.0.exe` from the [latest release](https://github.com/tttmoayt-max/halftone/releases/latest) and run it. It isn't signed with a paid certificate, so Windows may show "Windows protected your PC" the first time. Choose More info, then Run anyway, if you trust where you got it.
+On Windows, download the `Halftone-Setup` file from the [latest release](https://github.com/tttmoayt-max/halftone/releases/latest) and run it. It isn't signed with a paid certificate, so Windows may show "Windows protected your PC" the first time. Choose More info, then Run anyway, if you trust where you got it.
 
 Open Settings, API key, and paste your Claude API key. You can create one in the [Claude Console](https://platform.claude.com/settings/keys).
 
@@ -33,6 +34,16 @@ Install [Node.js](https://nodejs.org) 22.18 or newer, open a terminal in this fo
 Only the Windows app has been tested. The settings for Mac and Linux are there but untried. Don't run the desktop and browser versions at the same time, because they share the same saved data.
 
 Anthropic bills what your agents use to your key. The Claude Console is where you add credit and set spending limits.
+
+## Bring in your chats
+
+1. Get your export. In Claude, open Settings, Privacy, Export data (on the web or in the desktop app). In ChatGPT, open Settings, Data controls, Export data. Each sends you a link to a zip file that works for 24 hours.
+2. In Halftone, choose Import chats and pick the zip. There's no need to unpack it.
+3. Choose which chats to bring in and which agent should continue them.
+
+The file is read on your computer. Nothing is sent to Anthropic until you continue a chat, and then that whole chat is sent, so long chats cost more per message. Words come across, and so does the text of documents when Claude's export includes it. Pictures, other files, projects and memories don't, and neither do the steps an assistant took with its tools.
+
+To back up your chats or move them to another computer, press Ctrl+K and choose Export all chats. That file includes your pictures and files, so keep it private.
 
 ## Your data
 
@@ -52,6 +63,7 @@ Copy [`tools/roll-dice.ts`](tools/roll-dice.ts), change it, and restart Halftone
 | `web/looks.css` | Layouts, frames and message shapes |
 | `web/emblems.ts`, `web/cursor.ts` | Agent emblems and pointer effects |
 | `desktop/` | The desktop window and its build |
+| `shared/chats.ts` | Reading chats from other apps |
 | `web/scenes.ts` | The moving backgrounds |
 | `web/templates.ts` | Starting points for new agents |
 | `web/style.css` | Layout and animations |

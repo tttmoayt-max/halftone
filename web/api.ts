@@ -1,10 +1,9 @@
 import type { Item, LiveEvent } from "../server/agent.ts";
-import type { Agent, Effort, Note, Prompt, Usage } from "../server/store.ts";
+import type { Agent, ChatInfo, Effort, Note, Prompt, Usage } from "../server/store.ts";
 import type { Appearance } from "../shared/look.ts";
 import type { Upload } from "./files.ts";
 
-export type { Agent, Appearance, Item, Note, Prompt, Usage };
-export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean }
+export type { Agent, Appearance, ChatInfo, Item, Note, Prompt, Usage };
 export interface AppState {
   key: { saved: boolean; end?: string };
   appearance: Appearance;

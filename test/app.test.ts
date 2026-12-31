@@ -7,6 +7,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { createApp } from "../server/app.ts";
 import { Store } from "../server/store.ts";
+import { readChats } from "../shared/chats.ts";
+import { CLAUDE } from "./exports.ts";
 import { startMock, type Reply } from "./mock-api.ts";
 
 let script: (body: any) => Reply = () => ({ content: [{ type: "text", text: "hi" }] });
@@ -175,4 +177,38 @@ test("tone, code tool, prompts and background pictures work", async () => {
   assert.equal((await call("PUT", "background", { data: Buffer.from("<svg onload=alert(1)>").toString("base64") })).status, 400);
   assert.equal((await call("PUT", "background", { data: "iVBORw0KGgo=" })).status, 200);
   assert.equal((await call("GET", "background")).headers.get("content-type"), "image/png");
+});
+
+test("an imported chat carries on with everything before it, and can be exported and brought in again", async () => {
+  script = () => ({ content: [{ type: "text", text: "Rosemary too." }] });
+  const { a } = await newChat();
+  const { chats } = readChats(CLAUDE)!;
+  const added = await json(call("POST", "import-chats", { agentId: a.id, chats }));
+  assert.equal(added.length, 2);
+  assert.equal(added[0].updatedAt, "2025-03-01T11:00:00.000Z");
+  const [{ id }] = added;
+  await say(id, "More herbs?");
+  const sent = mock.requests.at(-1);
+  assert.deepEqual(sent.messages.map((m: any) => m.role), ["user", "assistant", "user", "assistant", "user"]);
+  assert.equal(sent.messages.at(-1).content, "More herbs?");
+  assert.match(sent.system, /moved this chat here from Claude/);
+  const out = await json(call("GET", `chats/${id}/export`));
+  assert.equal(out.source, "claude:c1");
+  assert.equal(out.messages.length, 6);
+  const [again] = await json(call("POST", "import-chats", { agentId: a.id, chats: readChats({ halftoneChats: 1, chats: [out] })!.chats }));
+  const items = (cid: string) => json(call("GET", `chats/${cid}`)).then((c) => c.items);
+  assert.deepEqual(await items(again.id), await items(id));
+  assert.equal((await call("POST", "import-chats", { agentId: a.id, chats: [{}] })).status, 400);
+  assert.equal((await call("POST", "import-chats", { agentId: "nope", chats })).status, 404);
+});
+
+test("exports leave out tool steps, and the chat list stays right after a restart", async () => {
+  script = writeThenTalk;
+  const { c } = await newChat();
+  await say(c.id, "go", (e) => e.type === "approval" && call("POST", `approvals/${e.id}`, { allow: true }));
+  assert.deepEqual((await json(call("GET", `chats/${c.id}/export`))).messages, [{ role: "user", content: "go" }, { role: "assistant", content: "finished" }]);
+  const list = await store.chats();
+  assert.deepEqual(await new Store(dir).chats(), list);
+  await store.removeChat(c.id);
+  assert.equal((await store.chats()).length, list.length - 1);
 });
