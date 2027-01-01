@@ -18,6 +18,22 @@ A desktop app for customizable AI agents, with themes that change everything abo
 - Ctrl+K finds any chat, agent, theme or action
 - Share agents as files, and add your own tools
 
+## See it
+
+The demo uses scripted replies and throwaway data, so the screenshots contain no real chats or API keys.
+
+![Halftone's main chat screen with the Assistant agent](docs/images/main.png)
+
+Here are a few of the themes included with Halftone.
+
+| Space | Ocean | Comic book |
+|---|---|---|
+| ![Space theme](docs/images/images-space.png) | ![Ocean theme](docs/images/images-ocean.png) | ![Comic book theme](docs/images/images-comic.png) |
+
+| Old computer | Spellbook | 8-bit quest |
+|---|---|---|
+| ![Old computer theme](docs/images/images-old-computer.png) | ![Spellbook theme](docs/images/images-spellbook.png) | ![8-bit quest theme](docs/images/images-quest.png) |
+
 ## Install
 
 On Windows, download the `Halftone-Setup` file from the [latest release](https://github.com/tttmoayt-max/halftone/releases/latest) and run it. It isn't signed with a paid certificate, so Windows may show "Windows protected your PC" the first time. Choose More info, then Run anyway, if you trust where you got it.
