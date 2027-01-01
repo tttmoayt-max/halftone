@@ -11,11 +11,15 @@ export interface Tool {
   description: string;
   input_schema: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
   /** Ask the person before running. Custom tools ask unless this is false. */
-  needsApproval?: boolean;
+  needsApproval?: boolean | ((input: any) => boolean);
   /** Throws if the call can't work, so the person isn't asked about it. Returns what to show them. */
   preview?: (input: any) => Promise<string>;
-  run: (input: any, context: { signal: AbortSignal }) => Promise<string> | string;
+  run: (input: any, context: { signal: AbortSignal }) => Promise<Result> | Result;
+  /** The MCP server it belongs to, if any, and that server's advice on using its tools. */
+  server?: string;
+  guide?: string;
 }
+export type Result = string | { text: string; pictures: { type: string; data: string }[] };
 
 const MAX_READ = 200_000;
 const MAX_LIST = 500;
@@ -242,10 +246,11 @@ export function toolsFor(agent: Agent, store: Store, custom: Tool[], onLook: (a:
     ...(agent.tools.look ? lookTools(store, agent.id, onLook) : []),
     ...(agent.tools.notes ? noteTools(store, agent.id) : []),
     ...(agent.tools.files && agent.folder ? fileTools(agent.folder, store.dir) : []),
-    ...custom.filter((t) => agent.customTools.includes(t.name)),
+    ...custom.filter((t) => (t.server ? agent.tools.servers : agent.customTools.includes(t.name))),
   ];
 }
 
 export function checkInput(tool: Tool, input: unknown): string | undefined {
-  return ajv.validate(tool.input_schema, input) ? undefined : `Invalid input: ${ajv.errorsText()}`;
+  try { return ajv.validate(tool.input_schema, input) ? undefined : `Invalid input: ${ajv.errorsText()}`; }
+  catch (e) { if (tool.server) return undefined; throw e; } // an unusual description of the input; the server checks it too
 }

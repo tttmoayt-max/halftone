@@ -1,9 +1,11 @@
 import type { Item, LiveEvent } from "../server/agent.ts";
 import type { Agent, ChatInfo, Effort, Note, Prompt, Usage } from "../server/store.ts";
+import type { Meter, Report, SaverSettings, Spent } from "../server/saver.ts";
 import type { Appearance } from "../shared/look.ts";
+import type { Talk } from "../shared/talk.ts";
 import type { Upload } from "./files.ts";
 
-export type { Agent, Appearance, ChatInfo, Item, Note, Prompt, Usage };
+export type { Meter, Report, SaverSettings, Spent, Agent, Appearance, ChatInfo, Item, Note, Prompt, Usage };
 export interface AppState {
   key: { saved: boolean; end?: string };
   appearance: Appearance;
@@ -14,12 +16,19 @@ export interface AppState {
   tones: Agent["tone"][];
   lengths: Agent["length"][];
   prompts: Prompt[];
+  saver: SaverSettings;
+  spent: Spent;
+  talk: Talk;
+  /** Whether reading aloud can use a chosen speaker on this computer. */
+  canSpeak: boolean;
+  /** Names of the MCP servers that are on. */
+  servers: string[];
   customTools: { name: string; description: string; asks: boolean }[];
   problems: string[];
   dataDir: string;
 }
 
-async function request(method: string, path: string, body?: unknown) {
+export async function request(method: string, path: string, body?: unknown) {
   let res: Response;
   try {
     res = await fetch(`/api/${path}`, {
@@ -41,6 +50,10 @@ export interface Live {
   approval?: { id: string; name: string; preview: string };
   error?: string;
   usage?: Usage;
+  meter?: Meter;
+  /** While /compact runs, and how it went. */
+  compacting?: boolean;
+  compacted?: { text: string; bad?: boolean };
 }
 const live = new Map<string, Live>();
 const listeners = new Set<() => void>();
@@ -53,13 +66,18 @@ let onLook: (a: Appearance) => void = () => {};
 /** Told when an agent restyles the app. */
 export const setOnLook = (fn: typeof onLook) => { onLook = fn; };
 export const setOnMoment = (fn: typeof onMoment) => { onMoment = fn; };
-const changed = () => listeners.forEach((fn) => fn());
+let later = 0, drawCost = 0;
+const changed = () => { clearTimeout(later); later = 0; listeners.forEach((fn) => fn()); };
+/** Words arrive faster than anyone reads, so draw them in small groups, and in bigger ones when an answer is long and slow to draw. */
+const changedSoon = () => { later ||= window.setTimeout(changed, Math.min(400, Math.max(40, drawCost * 5))); };
+/** Told how long the newest answer took to draw. */
+export const setDrawCost = (ms: number) => { drawCost = ms; };
 
 export async function openChat(id: string) {
-  if (live.get(id)?.running) return;
-  const chat = await call<{ items: Item[]; usage?: Usage }>("GET", `chats/${id}`);
-  if (live.get(id)?.running) return;
-  live.set(id, { items: chat.items, running: false, usage: chat.usage });
+  if (live.get(id)?.running || live.get(id)?.compacting) return;
+  const chat = await call<{ items: Item[]; usage?: Usage; meter: Meter }>("GET", `chats/${id}`);
+  if (live.get(id)?.running || live.get(id)?.compacting) return;
+  live.set(id, { items: chat.items, running: false, usage: chat.usage, meter: chat.meter });
   changed();
 }
 export function forgetChat(id: string) { live.delete(id); }
@@ -76,9 +94,10 @@ function apply(l: Live, e: LiveEvent) {
     case "approval": l.approval = e; onMoment("ask"); break;
     case "look": onLook(e.appearance); break;
     case "usage": l.usage = e.usage; break;
+    case "meter": l.meter = e.meter; break;
     case "result": {
       const t = l.items.find((i) => i.kind === "tool" && i.id === e.id);
-      if (t?.kind === "tool") { t.status = e.ok ? "done" : "failed"; t.result = e.text; }
+      if (t?.kind === "tool") { t.status = e.ok ? "done" : "failed"; t.result = e.text; t.pictures = e.pictures; }
       l.approval = undefined;
       break;
     }
@@ -97,7 +116,7 @@ export async function sendMessage(id: string, m: Outgoing) {
     user = { ...items[i], ...(m.text ? { text: m.text } : {}) } as Item;
     items = items.slice(0, i);
   }
-  const l: Live = { items: [...items, user], running: true, usage: before?.usage };
+  const l: Live = { items: [...items, user], running: true, usage: before?.usage, meter: before?.meter };
   live.set(id, l);
   changed();
   let finished = false;
@@ -115,7 +134,7 @@ export async function sendMessage(id: string, m: Outgoing) {
         if (e.type === "done") finished = true;
         else apply(l, e);
       }
-      changed();
+      if (l.approval) changed(); else changedSoon();
     }
     if (!finished) l.error ??= "The connection to Halftone was lost before the agent finished.";
   } catch (e) {
@@ -136,3 +155,20 @@ export async function answer(id: string, allow: boolean) {
   changed();
   await call("POST", `approvals/${approval}`, { allow });
 }
+
+/** What /compact does: Claude sums up the older part of a chat, so less is sent from then on. */
+export async function compactChat(id: string, focus = "") {
+  const l = live.get(id);
+  if (!l || l.running || l.compacting) return;
+  l.compacting = true; l.compacted = l.error = undefined;
+  changed();
+  let next: Live = l;
+  try {
+    const r = await call<{ before: number; after: number; meter: Meter; usage?: Usage; items: Item[] }>("POST", `chats/${id}/clean`, { focus });
+    next = { items: r.items, running: false, usage: r.usage, meter: r.meter, compacted: { text: `Cleaned up: ${short(r.before)} down to ${short(r.after)} tokens.` } };
+  } catch (e) { l.compacted = { text: (e as Error).message, bad: true }; }
+  next.compacting = false;
+  live.set(id, next);
+  changed();
+}
+export const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));

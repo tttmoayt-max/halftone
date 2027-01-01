@@ -8,7 +8,7 @@ export interface Message { role: "user" | "assistant"; content: string | Block[]
 export interface SharedChat {
   title: string;
   /** The app it came from. */
-  from: "Claude" | "ChatGPT" | "Halftone";
+  from: "Claude" | "Claude Code" | "ChatGPT" | "Halftone";
   /** Tells chats apart, so the same one isn't brought in twice by accident. */
   source: string;
   createdAt: string;
@@ -69,7 +69,7 @@ export function cleanShared(raw: any): SharedChat | undefined {
   const short = (s: string, n: number) => s.toWellFormed().replace(/\s+/g, " ").trim().slice(0, n);
   return {
     title: short(str(raw.title), 100) || short(words, 60) || "Imported chat",
-    from: raw.from === "Claude" || raw.from === "ChatGPT" ? raw.from : "Halftone",
+    from: ["Claude", "Claude Code", "ChatGPT"].includes(raw.from) ? raw.from : "Halftone",
     source: str(raw.source).slice(0, 200), createdAt: date(raw.createdAt), updatedAt: date(raw.updatedAt ?? raw.createdAt), messages,
   };
 }
@@ -79,8 +79,8 @@ function branch<T>(end: string, parentOf: (id: string) => { item: T; parent: str
   const path: T[] = [];
   const seen = new Set<string>();
   let id = end, node = parentOf(id);
-  while (node && !seen.has(id)) { seen.add(id); path.unshift(node.item); id = node.parent; node = parentOf(id); }
-  return { path, stoppedAt: id };
+  while (node && !seen.has(id)) { seen.add(id); path.push(node.item); id = node.parent; node = parentOf(id); }
+  return { path: path.reverse(), stoppedAt: id };
 }
 
 const missing = (names: string[]) => (names.length ? [{ type: "text", text: `[Attached but not in the export: ${names.join(", ")}]` }] : []);
@@ -124,6 +124,40 @@ function fromChatGPT(c: any) {
       if (!names.length && parts.some((x) => x?.content_type === "image_asset_pointer")) names.push("a picture");
       return [{ role, content: [{ type: "text", text }, ...missing(names)] }];
     }),
+  };
+}
+
+/** Reads one of Claude Code's own chat files, a line at a time. Keeps what was said and leaves out the tool work. */
+export function claudeCodeReader() {
+  const nodes = new Map<string, { parent: string; message?: { role: string; content: any[] } }>();
+  let named = "", guessed = "", first = "", latest = "", end = "";
+  const words = (content: unknown) => (typeof content === "string" ? [{ type: "text", text: content }] : list(content)).flatMap((b) => {
+    if (b?.type !== "text") return b?.type === "image" ? [b] : [];
+    const text = str(b.text).replace(/<system-reminder>[^]*?<\/system-reminder>/g, "").trim();
+    // Commands, their output and notices are Claude Code talking to itself.
+    return !text || /^<(command-|local-command-|task-notification|bash-)/.test(text) ? [] : [{ type: "text", text }];
+  });
+  return {
+    line(text: string) {
+      if (!text.includes('"uuid"') && !text.includes('-title"')) return;
+      let x: any;
+      try { x = JSON.parse(text); } catch { return; } // the last line can be half written
+      if (x?.type === "custom-title") named = str(x.customTitle);
+      if (x?.type === "ai-title") guessed = str(x.aiTitle);
+      if (!str(x?.uuid) || x.isSidechain) return;
+      let message;
+      const queued = x.type === "attachment" && x.attachment?.type === "queued_command" ? x.attachment : undefined; // sent while Claude was busy
+      if ((x.type === "user" || x.type === "assistant") && !x.isMeta && !x.isCompactSummary && !x.isApiErrorMessage) message = { role: x.type, content: words(x.message?.content) };
+      else if (queued && !queued.isMeta && queued.commandMode === "prompt") message = { role: "user", content: words(queued.prompt) };
+      if (message?.content.length) { first ||= str(x.timestamp); latest = str(x.timestamp) || latest; } else message = undefined;
+      nodes.set(x.uuid, { parent: str(x.parentUuid) || str(x.logicalParentUuid), message });
+      end = x.uuid;
+    },
+    chat(id: string): SharedChat | undefined {
+      const { path, stoppedAt } = branch(end, (at) => { const n = nodes.get(at); return n && { item: n, parent: n.parent }; });
+      const all = stoppedAt ? [...nodes.values()] : path; // a broken link: better to keep everything
+      return cleanShared({ title: named || guessed, from: "Claude Code", source: `claude-code:${id}`, createdAt: first, updatedAt: latest, messages: all.flatMap((n) => n.message ?? []) });
+    },
   };
 }
 

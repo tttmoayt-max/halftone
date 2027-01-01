@@ -1,7 +1,9 @@
+import { toSpeaker } from "./speak.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { brightness, contrast, OPTIONS, resolveLook, wear, type Appearance, type Colors, type Design, type SceneId } from "../shared/look.ts";
 import { cursorEffect } from "./cursor.ts";
 import { emblems } from "./emblems.ts";
+import { animate, wake } from "./pace.ts";
 import { scenes } from "./scenes.ts";
 
 const useMedia = (query: string) => {
@@ -68,7 +70,7 @@ export function Backdrop(p: { look: Colors & { scene: SceneId | "picture" }; str
     const g = canvas.getContext("2d")!;
     const mouse = { x: 0.5, y: 0.5 }, eased = { x: 0.5, y: 0.5 };
     let draw: ReturnType<(typeof scenes)["dots"]>;
-    let w = 0, h = 0, frame = 0, last = 0, t = 20, boost = 1;
+    let w = 0, h = 0, t = 20, boost = 1, stop = () => {};
     const paint = (dt: number) => { g.clearRect(0, 0, w, h); draw(t, dt, eased); };
     const size = () => {
       const scale = Math.min(devicePixelRatio || 1, 1.5);
@@ -78,13 +80,9 @@ export function Backdrop(p: { look: Colors & { scene: SceneId | "picture" }; str
       draw = scenes[scene](g, w, h, { bg, ink, accent });
       paint(0.016);
     };
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      const gap = now - last;
-      if (gap < (p.motion === "calm" ? 45 : 15)) return; // no faster than 60 frames a second
-      last = now;
+    const tick = (gap: number) => {
       boost += ((working.current ? 3.2 : 1) - boost) * 0.04;
-      const dt = Math.min(gap, 60) / 1000 * boost * (p.motion === "calm" ? 0.35 : 1);
+      const dt = gap / 1000 * boost * (p.motion === "calm" ? 0.35 : 1);
       t += dt;
       eased.x += (mouse.x - eased.x) * 0.06; eased.y += (mouse.y - eased.y) * 0.06;
       paint(dt);
@@ -92,9 +90,10 @@ export function Backdrop(p: { look: Colors & { scene: SceneId | "picture" }; str
     const move = (e: PointerEvent) => { mouse.x = e.clientX / w; mouse.y = e.clientY / h; };
     size();
     addEventListener("resize", size);
-    if (p.motion !== "off") { frame = requestAnimationFrame(tick); addEventListener("pointermove", move); }
-    return () => { cancelAnimationFrame(frame); removeEventListener("resize", size); removeEventListener("pointermove", move); };
+    if (p.motion !== "off") { stop = animate(tick, () => working.current, p.motion === "calm" ? 45 : 0); addEventListener("pointermove", move); }
+    return () => { stop(); removeEventListener("resize", size); removeEventListener("pointermove", move); };
   }, [bg, ink, accent, scene, p.motion]);
+  useEffect(wake, [p.working]);
   if (scene === "none") return null;
   const style = { opacity: p.strength / 100 };
   return scene === "picture"
@@ -111,24 +110,19 @@ export function Emblem(p: { kind: Design["emblem"]; look: Colors; size: number; 
   useEffect(() => {
     const canvas = ref.current!, g = canvas.getContext("2d")!, px = p.size * Math.min(devicePixelRatio || 1, 2);
     canvas.width = canvas.height = px;
-    let frame = 0, last = 0, t = 7, e = 1;
+    let t = 7, e = 1;
     const paint = () => {
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, px, px);
       g.setTransform(px / 2, 0, 0, px / 2, px / 2, px / 2);
       emblems[p.kind](g, t, { bg, ink, accent }, e);
     };
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      const gap = now - last;
-      if (gap < 15) return;
-      last = now;
+    const tick = (gap: number) => {
       e += ((working.current ? 2.6 : 1) - e) * 0.05;
-      t += Math.min(gap, 60) / 1000 * (p.motion === "calm" ? 0.4 : 1);
+      t += gap / 1000 * (p.motion === "calm" ? 0.4 : 1);
       paint();
     };
     paint();
-    if (p.motion !== "off") frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return p.motion === "off" ? undefined : animate(tick, () => !!working.current);
   }, [p.kind, p.size, p.motion, bg, ink, accent]);
   return <span class="emblem" style={{ width: `${p.size}px`, height: `${p.size}px` }}><canvas ref={ref} aria-hidden="true" />{p.icon && <span class="icon">{p.icon}</span>}</span>;
 }
@@ -166,9 +160,11 @@ export function ThemeCard(p: { name: string; a: Appearance; dark: boolean; on: b
 }
 
 let audio: AudioContext | undefined;
+export const chimeOn = (speaker: string) => { if (audio) void toSpeaker(audio, speaker); chimeSpeaker = speaker; };
+let chimeSpeaker = "";
 /** Two soft notes: rising when an answer is ready, repeated when the agent needs an answer from you. */
 export function chime(kind: "done" | "ask") {
-  audio ??= new AudioContext();
+  if (!audio) { audio = new AudioContext(); void toSpeaker(audio, chimeSpeaker); }
   const notes = kind === "done" ? [523, 784] : [659, 659];
   for (const [i, pitch] of notes.entries()) {
     const at = audio.currentTime + i * 0.14, tone = audio.createOscillator(), volume = audio.createGain();

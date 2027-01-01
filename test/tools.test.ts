@@ -38,7 +38,7 @@ test("files can be written, read and edited, and unclear edits are refused", asy
   await assert.rejects(async () => run("edit_file", { path: "n/a.txt", old_text: "one", new_text: "1" }), /appears 2 times/);
   await run("edit_file", { path: "n/a.txt", old_text: "two", new_text: "$&" });
   assert.equal(await run("read_file", { path: "n/a.txt" }), "one $& one $& x");
-  assert.match(await run("list_files", { path: "." }), /n\//);
+  assert.match(String(await run("list_files", { path: "." })), /n\//);
   assert.equal(tools.write_file.needsApproval && tools.edit_file.needsApproval, true);
 });
 

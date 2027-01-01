@@ -8,7 +8,13 @@ export async function buildWeb(root: string, publicDir: string) {
     entryPoints: [path.join(root, "web", "main.tsx")], outfile: path.join(publicDir, "main.js"),
     bundle: true, minify: true, format: "esm", target: "es2022", jsx: "automatic", jsxImportSource: "preact", logLevel: "warning",
   });
-  for (const f of ["index.html", "style.css", "looks.css", "icon.svg"]) await fs.copyFile(path.join(root, "web", f), path.join(publicDir, f));
+  // The speech engine. Its plain version is enough, and much smaller than the one for graphics cards.
+  await build({
+    entryPoints: [path.join(root, "web", "voice-worker.ts")], outfile: path.join(publicDir, "voice-worker.js"),
+    bundle: true, minify: true, format: "esm", target: "es2022", conditions: ["browser"], alias: { "onnxruntime-web/webgpu": "onnxruntime-web/wasm" }, legalComments: "none", logLevel: "error",
+  });
+  for (const f of ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]) await fs.copyFile(path.join(root, "node_modules/onnxruntime-web/dist", f), path.join(publicDir, f));
+  for (const f of ["voice-mic.js", "index.html", "style.css", "looks.css", "saver.css", "icon.svg"]) await fs.copyFile(path.join(root, "web", f), path.join(publicDir, f));
   const fonts = {
     "exo-2": "@fontsource-variable/exo-2/files/exo-2-latin-wght-normal", "pixelify-sans": "@fontsource-variable/pixelify-sans/files/pixelify-sans-latin-wght-normal",
     fredoka: "@fontsource-variable/fredoka/files/fredoka-latin-wght-normal", cinzel: "@fontsource-variable/cinzel/files/cinzel-latin-wght-normal",

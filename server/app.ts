@@ -1,15 +1,22 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Approvals, explainError, fileBlocks, makeClient, rewind, runAgent, toItems, type LiveEvent } from "./agent.ts";
+import { Approvals, cleanUp, meterFor, explainError, fileBlocks, makeClient, rewind, runAgent, toItems, type LiveEvent } from "./agent.ts";
 import { cleanShared } from "../shared/chats.ts";
-import { cleanAgent, exportAgent, importAgent, shareChat, EFFORTS, LENGTHS, MODELS, TONES, type Chat, type Store } from "./store.ts";
-import type { Tool } from "./tools.ts";
+import { cleanAgent, exportAgent, importAgent, shareChat, EFFORTS, LENGTHS, MODELS, TONES, type Agent, type Chat, type Store } from "./store.ts";
+import { claudeCodeChats } from "./claude-code.ts";
+import { Servers } from "./mcp.ts";
+import { contextOf, counterFor } from "./context.ts";
+import { askClaude, Plan } from "./plan.ts";
+import { overBudget, reportOf, sentMessages, spentOf } from "./saver.ts";
+import { canSpeak, speakToFile } from "./speak.ts";
+import { toolsFor, type Tool } from "./tools.ts";
+import { Voice } from "./voice.ts";
 
 const MAX_BODY = 2_000_000;
 const MAX_FILES = 20_000_000; // Anthropic takes 32 MB in one request, and a chat is sent whole each time
 const TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2",
 };
 
@@ -57,9 +64,12 @@ const found = <T>(value: T | undefined, what: string): T => {
   return value;
 };
 
-export function createApp(o: { store: Store; custom: Tool[]; problems: string[]; publicDir: string }) {
+export function createApp(o: { store: Store; custom: Tool[]; problems: string[]; publicDir: string; /** For tests. */ askPlan?: () => Promise<string> }) {
   const { store } = o;
   const approvals = new Approvals();
+  const voice = new Voice(store.dir);
+  const servers = new Servers(store);
+  const plan = new Plan(async () => store.setSaver({ ...(await store.saver()), plan: false }), o.askPlan ?? askClaude);
   /** Chats being answered right now. */
   const busy = new Map<string, { stop: AbortController; chat?: Chat }>();
 
@@ -71,11 +81,23 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
     if (!stat?.isDirectory()) throw new HttpError(400, "That folder doesn't exist.");
   };
 
+  /** The drop-in tools, plus the connected servers' tools if this agent may use them. */
+  const toolsOf = async (agent: Agent) => {
+    const more = agent.tools.servers ? await servers.tools(20_000) : { tools: [], starting: [], failed: [] };
+    return { ...more, tools: [...o.custom, ...more.tools.filter((t) => !o.custom.some((c) => c.name === t.name))] };
+  };
+
+  /** What fills a chat, or what a new chat with this agent starts with. */
+  const contextFor = async (agent: Agent, chat: Chat) => {
+    const [{ tools }, notes, saver, key] = await Promise.all([toolsOf(agent), agent.tools.notes ? store.notes(agent.id) : [], store.saver(), store.key()]);
+    return contextOf({ agent, chat, tools: toolsFor(agent, store, tools), notes: notes.map((n) => n.text), saver, count: key ? counterFor(makeClient(key)) : undefined });
+  };
+
   const state = async () => {
-    const [key, appearance, agents, chats, prompts] = await Promise.all([store.key(), store.appearance(), store.agents(), store.chats(), store.prompts()]);
+    const [talk, connected, key, appearance, agents, chats, prompts, saver, spends] = await Promise.all([store.talk(), store.servers(), store.key(), store.appearance(), store.agents(), store.chats(), store.prompts(), store.saver(), store.spends()]);
     return {
       key: key ? { saved: true, end: key.slice(-4) } : { saved: false },
-      appearance, agents, chats, prompts, models: MODELS, efforts: EFFORTS, tones: TONES, lengths: LENGTHS, problems: o.problems, dataDir: store.dir,
+      talk, canSpeak, servers: connected.filter((s) => s.on).map((s) => s.name), appearance, agents, chats, prompts, saver, spent: spentOf(spends), models: MODELS, efforts: EFFORTS, tones: TONES, lengths: LENGTHS, problems: o.problems, dataDir: store.dir,
       customTools: o.custom.map((t) => ({ name: t.name, description: t.description, asks: t.needsApproval !== false })),
     };
   };
@@ -93,6 +115,8 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       job.chat = chat;
       const key = await store.key();
       if (!key) throw new HttpError(400, "Add your Claude API key first.");
+      const over = overBudget(await store.saver(), spentOf(await store.spends()));
+      if (over) throw new HttpError(402, over);
       let files;
       try { files = fileBlocks(raw.files); } catch (e) { throw new HttpError(400, (e as Error).message); }
       let content = files.length ? [...files, ...(text ? [{ type: "text" as const, text }] : [])] : text;
@@ -102,13 +126,16 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         content = !text ? last : typeof last === "string" ? text : [...last.filter((b) => b.type !== "text"), { type: "text", text }];
       }
       if (!content.length) throw new HttpError(400, "Write a message first.");
-      if (JSON.stringify(chat.messages).length + JSON.stringify(content).length > MAX_FILES)
-        throw new HttpError(413, "This chat has too many large files. Start a new chat.");
+      if (JSON.stringify(sentMessages(chat)).length + JSON.stringify(content).length > MAX_FILES)
+        throw new HttpError(413, "This chat has too many large files. Clean it up or start a new one.");
       res.on("close", () => stop.abort()); // closing the page stops the agent, and the spending
       res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
       const live = (e: LiveEvent) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + "\n"); };
       try {
-        await runAgent({ client: makeClient(key), store, agent, chat, custom: o.custom, approvals, signal: stop.signal, send: live }, content);
+        const { tools, starting, failed } = await toolsOf(agent);
+        if (starting.length) live({ type: "notice", text: `${starting.join(" and ")} is still starting, so it isn't used for this answer.` });
+        if (failed.length && !chat.messages.length) live({ type: "notice", text: `Couldn't connect to ${failed.join(" or ")}. See Settings, Connections.` });
+        await runAgent({ client: makeClient(key), store, agent, chat, custom: tools, approvals, signal: stop.signal, send: live }, content);
       } catch (e) {
         if (!stop.signal.aborted) live({ type: "error", text: explainError(e) });
       }
@@ -146,6 +173,53 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         await store.setBackground(picture); return {};
       }
       case "DELETE background": await store.removeBackground(); return {};
+      case "GET voice": return voice.state();
+      case "POST voice": voice.start(); return voice.state();
+      case "PUT talk": return store.setTalk(await body(req));
+      case "POST speak": {
+        if (!canSpeak) throw new HttpError(501, "Choosing a speaker for reading aloud only works on Windows.");
+        const raw = await body(req), talk = await store.talk(), text = String(raw.text ?? "").slice(0, 20_000);
+        if (!text.trim()) throw new HttpError(400, "There's nothing to read.");
+        const stop = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) stop.abort(); });
+        const sound = await speakToFile(text, talk.voice, talk.rate, stop.signal).catch(() => { throw new HttpError(500, "Windows couldn't read that aloud."); });
+        res.writeHead(200, { "content-type": "audio/wav" }).end(sound);
+        return undefined;
+      }
+      case "GET servers": return servers.overview();
+      case "POST servers": await servers.add((await body(req)).names); return servers.overview();
+      case "GET unity": return servers.unity();
+      case "POST unity": {
+        const b = await body(req);
+        await servers.connectUnity(b.path, b.ask).catch((e) => { throw new HttpError(400, e.message); });
+        return servers.unity();
+      }
+      case "DELETE unity": await servers.cancelUnity((await body(req)).path); return servers.unity();
+      case "PUT servers/:id": if (!(await servers.change(id, await body(req)))) found(undefined, "connection"); return servers.overview();
+      case "POST servers/:id/retry": await servers.retry(id); return servers.overview();
+      case "DELETE servers/:id": await servers.remove(id); return servers.overview();
+      case "PUT saver": return store.setSaver(await body(req));
+      case "GET plan": return (await store.saver()).plan ? plan.state() : {};
+      case "POST plan": return (await store.saver()).plan ? plan.state(true) : {};
+      case "GET usage": return reportOf(await store.spends());
+      case "POST chats/:id/clean": {
+        if (busy.has(id)) throw new HttpError(409, "The agent is still working in this chat.");
+        const raw = await body(req);
+        const stop = new AbortController();
+        busy.set(id, { stop });
+        res.on("close", () => { if (!res.writableEnded) stop.abort(); });
+        try {
+          const chat = found(await store.chat(id), "chat"), agent = found(await store.agent(chat.agentId), "agent");
+          busy.set(id, { stop, chat });
+          const key = await store.key();
+          if (!key) throw new HttpError(400, "Add your Claude API key first.");
+          const over = overBudget(await store.saver(), spentOf(await store.spends()));
+          if (over) throw new HttpError(402, over);
+          const done = await cleanUp({ client: makeClient(key), store, agent, chat, custom: (await toolsOf(agent)).tools, signal: stop.signal, focus: String(raw.focus ?? "").slice(0, 2000) })
+            .catch((e) => { throw new HttpError(400, explainError(e)); });
+          return { ...done, meter: await meterFor(store, chat), usage: chat.usage, items: toItems(chat.messages, chat.trim?.upTo) };
+        } finally { busy.delete(id); }
+      }
       case "PUT prompts": return store.setPrompts((await body(req)).prompts);
       case "PUT appearance": return store.setAppearance(await body(req));
       case "POST agents": { const raw = await body(req); await checkFolder(raw); return store.addAgent(cleanAgent(raw)); }
@@ -162,6 +236,7 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       case "GET agents/:id/notes": return store.notes(id);
       case "DELETE agents/:id/notes/:id": await store.removeNote(id, subId); return {};
       case "POST chats": { const raw = await body(req); found(await store.agent(String(raw.agentId)), "agent"); return store.addChat(String(raw.agentId)); }
+      case "GET claude-code": return claudeCodeChats();
       case "POST import-chats": {
         const raw = await body(req, MAX_FILES);
         const agentId = found(await store.agent(String(raw.agentId)), "agent").id;
@@ -172,9 +247,17 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         return added;
       }
       case "GET chats/:id/export": return shareChat(found(await store.chat(id), "chat"));
+      case "GET agents/:id/context": {
+        const now = new Date().toISOString();
+        return contextFor(found(await store.agent(id), "agent"), { id: "", agentId: id, title: "", createdAt: now, updatedAt: now, messages: [] });
+      }
+      case "GET chats/:id/context": {
+        const c = found(await store.chat(id), "chat");
+        return contextFor(found(await store.agent(c.agentId), "agent"), c);
+      }
       case "GET chats/:id": {
         const c = found(await store.chat(id), "chat");
-        return { id: c.id, agentId: c.agentId, title: c.title, items: toItems(c.messages), usage: c.usage };
+        return { id: c.id, agentId: c.agentId, title: c.title, items: toItems(c.messages, c.trim?.upTo), usage: c.usage, meter: await meterFor(store, c) };
       }
       case "PUT chats/:id": {
         const raw = await body(req);
@@ -198,8 +281,12 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
   }
 
   const server = http.createServer(async (req, res) => {
-    res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader("content-security-policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     res.setHeader("x-content-type-options", "nosniff");
+    // Keeps other sites out of this page's process, which lets the speech model use several processor cores.
+    res.setHeader("cross-origin-opener-policy", "same-origin");
+    res.setHeader("cross-origin-embedder-policy", "require-corp");
+    res.setHeader("cross-origin-resource-policy", "same-origin");
     res.setHeader("referrer-policy", "no-referrer");
     res.setHeader("cache-control", "no-store");
     try {
@@ -208,6 +295,10 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       if (pathname.startsWith("/api/")) {
         const result = await api(req, res, pathname.slice(5).split("/").map(decodeURIComponent));
         if (result !== undefined) res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
+        return;
+      }
+      if (pathname.startsWith("/voice-model/moonshine/")) {
+        if (!(await voice.serve(pathname.slice("/voice-model/moonshine/".length), res))) throw new HttpError(404, "Not found.");
         return;
       }
       const file = path.join(o.publicDir, path.basename(pathname) || "index.html");
@@ -220,5 +311,5 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: (e as Error).message }));
     }
   });
-  return server;
+  return Object.assign(server, { connections: servers });
 }

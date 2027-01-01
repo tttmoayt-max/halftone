@@ -10,7 +10,10 @@ A desktop app for customizable AI agents, with themes that change everything abo
 - 19 themes that change the layout, frames, message shapes, fonts, emblem, background and pointer effects, not only the colors: Space, Ocean, Comic book, Old computer, Spellbook, 8-bit quest and more, each in full color or black and white
 - Change any part and save it as your own theme, or tell an agent "make this look like a haunted pirate ship"
 - Give each agent its own theme
-- Bring in your chats from Claude, ChatGPT or another copy of Halftone and pick up where you left off
+- Bring in your chats from Claude, Claude Code, ChatGPT or another copy of Halftone and pick up where you left off
+- A token bar shows how full a chat is, what you've spent and how long the cache lasts, and cleans up long chats so they cost less
+- Talk instead of typing: the microphone button writes down what you say. Pick your microphone, speaker and voice, hold to talk, or have messages sent and answers read aloud by themselves
+- Use your MCP servers: bring in the ones you set up in Claude Code or Claude Desktop with one click
 - Edit your last message, try an answer again, hear it read aloud, save prompts you reuse (type `/`), and pin, rename and export chats
 - Ctrl+K finds any chat, agent, theme or action
 - Share agents as files, and add your own tools
@@ -41,13 +44,54 @@ Anthropic bills what your agents use to your key. The Claude Console is where yo
 2. In Halftone, choose Import chats and pick the zip. There's no need to unpack it.
 3. Choose which chats to bring in and which agent should continue them.
 
+For Claude Code there's nothing to export. Open Import chats and choose Find Claude Code chats. Halftone reads the chats Claude Code saved on this computer and brings in what you and Claude said, without the tool work.
+
 The file is read on your computer. Nothing is sent to Anthropic until you continue a chat, and then that whole chat is sent, so long chats cost more per message. Words come across, and so does the text of documents when Claude's export includes it. Pictures, other files, projects and memories don't, and neither do the steps an assistant took with its tools.
 
 To back up your chats or move them to another computer, press Ctrl+K and choose Export all chats. That file includes your pictures and files, so keep it private.
 
+## Use fewer tokens
+
+The bar above the message box shows:
+
+- **Quality:** Halftone's own estimate, from A to F. It drops as a chat fills up and old files and tool results pile up in it.
+- **Context:** how close the chat is to the point where Claude summarizes it by itself. Choose it to see what fills the chat: messages, files, tool results, instructions, and each tool by name. You can also choose when Claude summarizes, from 50k to 400k tokens. The sizes of instructions and tools come from Anthropic's free token counter, and the split between messages, files and results is an estimate.
+- **Cache:** how long Claude keeps the chat ready at a much lower price.
+- **5 hours** and **week:** how much of your Claude plan's limits is used, if [Claude Code](https://code.claude.com) is installed and signed in. Halftone runs its `/usage` command every few minutes, which is free, and never touches your login. What you do in Halftone is billed to your API key and doesn't count toward those limits. Without Claude Code, or with this turned off, they show what you've spent in Halftone against budgets you choose. The 2× switch, on to start with, doubles both: $5 and $25 become $10 and $50. The budgets aren't Anthropic's limits.
+
+**Clean up** types `/compact` for you, and you can type it yourself. Add a few words to say what matters, as in `/compact keep the recipe`. Claude sums up the older part of a chat. From then on only the summary and the newest messages are sent. You can still read everything, but Claude no longer sees details the summary left out. It costs about one message. The arrow at the end opens the settings. Dashboard shows this chat, your budgets, the last 7 days and your biggest chats.
+
+## Talk instead of typing
+
+Choose the microphone beside the message box and talk. Your words appear while you talk, and may change a little until you pause. Choose it again to stop, or just send.
+
+The first time, Halftone downloads a speech model (67 MB, [Moonshine base](https://huggingface.co/onnx-community/moonshine-base-ONNX), MIT license) and checks that it's the right one. After that it works offline and your voice never leaves your computer. It understands English.
+
+Settings, Voice has the rest: which microphone and speaker to use, a microphone test, click or hold to talk (Ctrl+M works too), how long a pause ends a phrase, sending by itself, the reading voice and its speed, and reading every answer aloud. Reading aloud through a speaker other than your default only works on Windows.
+
+## Build in Unity
+
+Agents can edit the map, write scripts and build the game in the Unity project you have open. Halftone uses [MCP for Unity](https://github.com/CoplayDev/unity-mcp), a free open source connector (MIT license), with its usage reporting turned off. It needs Unity 2021.3 or newer and [uv](https://docs.astral.sh/uv/).
+
+Open your project from Unity Hub. Halftone notices it and offers to connect, above the message box and in Settings, Connections. Choose Connect, and it's ready in about a minute.
+
+To connect, Halftone puts a small script in `Assets/HalftoneConnect`. Unity runs it, and it adds the connector to your project if it isn't there (this needs [Git](https://git-scm.com)), turns on its direct connection (Stdio), and deletes itself. Unity remembers this, so you only do it once for each project.
+
+Halftone asks before each change unless you choose Never. Looking around never asks. Keep a backup or use version control, because an agent can change or delete things in your project.
+
+## Connect your other apps
+
+Open Settings, Connections. Halftone lists the MCP servers it finds in Claude Code and Claude Desktop on this computer, and adds them when you choose Add. It copies their settings, including any passwords in them, to its own data folder.
+
+- By default it asks you before a tool runs, unless the server says that tool only looks at things. You can choose to be asked every time, or never.
+- An MCP server is a program that runs on your computer with your access. Only add ones you trust.
+- With more than 10 connected tools, Claude looks up the ones it needs, which uses fewer tokens.
+- A server's own instructions are sent to Claude with each message, so it uses the tools well.
+- Connectors that belong to your Claude account, and servers that need you to sign in through a browser, can't be used here.
+
 ## Your data
 
-Your key, agents, notes and chats are saved in a folder called `.halftone` in your home folder. The key is stored there as plain text, so don't share that folder. Messages, and any files or pages the agent reads, are sent to Anthropic to get replies. Exported agents leave out your folder path, notes and chats.
+Your key, agents, notes, chats and connections are saved in a folder called `.halftone` in your home folder. The key and your connections' settings are stored there as plain text, so don't share that folder. Messages, and any files or pages the agent reads, are sent to Anthropic to get replies. Exported agents leave out your folder path, notes and chats.
 
 Web pages and files can contain text that tries to trick an AI. File changes always wait for your approval, so read each one before you allow it. Agents can read files in their folder without asking, so don't choose a folder with secrets in it.
 
@@ -64,6 +108,13 @@ Copy [`tools/roll-dice.ts`](tools/roll-dice.ts), change it, and restart Halftone
 | `web/emblems.ts`, `web/cursor.ts` | Agent emblems and pointer effects |
 | `desktop/` | The desktop window and its build |
 | `shared/chats.ts` | Reading chats from other apps |
+| `server/voice.ts`, `web/voice.tsx` | Talking instead of typing |
+| `shared/talk.ts`, `web/talk.tsx`, `server/speak.ts` | Voice settings and reading aloud |
+| `server/mcp.ts`, `web/servers.tsx` | MCP servers |
+| `server/unity.ts` | Unity |
+| `server/context.ts`, `web/context.tsx` | What fills a chat |
+| `server/plan.ts` | Your Claude plan's limits |
+| `server/saver.ts`, `web/saver.tsx` | The token bar, budgets and dashboard |
 | `web/scenes.ts` | The moving backgrounds |
 | `web/templates.ts` | Starting points for new agents |
 | `web/style.css` | Layout and animations |

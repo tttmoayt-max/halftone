@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "preact/hooks";
-import { cleanShared, readChats, type SharedChat } from "../shared/chats.ts";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { claudeCodeReader, cleanShared, readChats, type SharedChat } from "../shared/chats.ts";
 import { call, type AppState, type ChatInfo } from "./api.ts";
 import { saveFile } from "./files.ts";
 import { Panel } from "./panels.tsx";
@@ -45,11 +45,16 @@ export async function readExports(files: Iterable<File>) {
     } else {
       if (f.size > MAX_TEXT) throw new Error(`${f.name} is too large to open.`);
       const text = await f.text();
-      const one = /\.(md|txt)$/i.test(f.name) ? fromText(f.name, text) : undefined;
+      let one = /\.(md|txt)$/i.test(f.name) ? fromText(f.name, text) : undefined;
+      if (/\.jsonl$/i.test(f.name)) {
+        const reader = claudeCodeReader();
+        for (const line of text.split("\n")) reader.line(line);
+        one = reader.chat(f.name.replace(/\.jsonl$/i, ""));
+      }
       ok = one ? add({ chats: [one], skipped: 0 }) : add(readChats(parse(text)));
       if (!ok && /manifest/i.test(f.name)) throw new Error("That's only the list of your export's files. Open it, download the zip files it links to, and choose those.");
     }
-    if (!ok) throw new Error(`No chats found in ${f.name}. Choose the zip file you got from Claude or ChatGPT, or chats exported from Halftone.`);
+    if (!ok) throw new Error(`No chats or agent found in ${f.name}. Choose the zip file you got from Claude or ChatGPT, or chats exported from Halftone.`);
   }
   return { chats: [...found.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), skipped };
 }
@@ -61,8 +66,8 @@ export async function exportChats(chats: ChatInfo[]) {
   saveFile("halftone-chats.json", [`{"halftoneChats":1,"chats":[`, parts.join(",\n"), "]}"]);
 }
 
-export function ImportPanel(p: { state: AppState; agentId: string; onClose: () => void; onDone: (added: ChatInfo[], problem?: string) => void }) {
-  const [found, setFound] = useState<{ chats: SharedChat[]; skipped: number }>();
+export function ImportPanel(p: { state: AppState; files?: File[]; agentId: string; onClose: () => void; onDone: (added: ChatInfo[], problem?: string) => void }) {
+  const [found, setFound] = useState<{ chats: SharedChat[]; skipped: number; older?: number }>();
   const [picked, setPicked] = useState(new Set<SharedChat>());
   const [agentId, setAgentId] = useState(p.agentId);
   const [query, setQuery] = useState("");
@@ -72,16 +77,22 @@ export function ImportPanel(p: { state: AppState; agentId: string; onClose: () =
   const picker = useRef<HTMLInputElement>(null);
   const here = useMemo(() => new Set(p.state.chats.flatMap((c) => [c.source, `halftone:${c.id}`]).filter(Boolean)), [p.state.chats]);
 
-  const open = async (files: File[]) => {
-    if (!files.length || busy) return;
+  const show = async (read: () => Promise<NonNullable<typeof found>>, none: string) => {
+    if (busy) return;
     setProblem(""); setBusy("Reading your chats");
     try {
-      const r = await readExports(files);
-      if (!r.chats.length) throw new Error("There are no chats with messages in that file.");
+      const r = await read();
+      if (!r.chats.length) throw new Error(none);
       setFound(r); setPicked(new Set(r.chats.filter((c) => !here.has(c.source)))); setQuery("");
     } catch (e) { setProblem((e as Error).message); }
     setBusy("");
   };
+  const open = async (files: File[]) => { if (files.length) await show(() => readExports(files), "There are no chats with messages in that file."); };
+  const findClaudeCode = () => show(async () => {
+    const r = await call<NonNullable<typeof found>>("GET", "claude-code");
+    return { ...r, chats: r.chats.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };
+  }, "No Claude Code chats were found on this computer.");
+  useEffect(() => { if (p.files) open(p.files); }, []);
   const add = async () => {
     const all = found!.chats.filter((c) => picked.has(c));
     const added: ChatInfo[] = [];
@@ -117,9 +128,9 @@ export function ImportPanel(p: { state: AppState; agentId: string; onClose: () =
       <section class={dragging ? "drop dragging" : "drop"}
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
         onDrop={(e) => { e.preventDefault(); setDragging(false); open([...(e.dataTransfer?.files ?? [])]); }}>
-        <p>Bring in your chats from Claude, ChatGPT or another copy of Halftone, and pick up where you left off.</p>
-        <div><button class={found ? "" : "solid"} disabled={!!busy} onClick={() => picker.current?.click()}>{found ? "Choose another file" : "Choose your export"}</button></div>
-        <input ref={picker} type="file" hidden multiple accept=".zip,.json,.md,.txt" aria-label="Chat export files" onChange={(e) => { open([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
+        <p>Bring in your chats from Claude, Claude Code, ChatGPT or another copy of Halftone, and pick up where you left off.</p>
+        <div><button class={found ? "" : "solid"} disabled={!!busy} onClick={() => picker.current?.click()}>{found ? "Choose another file" : "Choose your export"}</button> <button disabled={!!busy} onClick={findClaudeCode}>Find Claude Code chats</button></div>
+        <input ref={picker} type="file" hidden multiple accept=".zip,.json,.jsonl,.md,.txt" aria-label="Chat export files" onChange={(e) => { open([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
         <p class="hint">You can also drop the zip file here. There's no need to unpack it.</p>
         {busy && <p role="status">{busy}…</p>}
         {problem && <p class="error" role="alert">{problem}</p>}
@@ -131,6 +142,7 @@ export function ImportPanel(p: { state: AppState; agentId: string; onClose: () =
           <li>Choose Export data.</li>
           <li>Open the email you get and download the zip within 24 hours. If there are several, choose them all here.</li>
         </ol></details>
+        <details><summary>From Claude Code</summary><p>Choose Find Claude Code chats above. It looks on this computer and brings in what you and Claude said. Tool work and file contents are left out.</p></details>
         <details><summary>From ChatGPT</summary><ol>
           <li>In ChatGPT, open Settings, then Data controls.</li>
           <li>Next to Export data, choose Export and confirm.</li>
@@ -155,6 +167,7 @@ export function ImportPanel(p: { state: AppState; agentId: string; onClose: () =
           {matches.length > SHOWN && <p class="hint">Showing the newest {SHOWN}. Search to find the others.</p>}
           {!matches.length && <p class="hint">Nothing matches.</p>}
           {found.skipped > 0 && <p class="hint">{found.skipped} {found.skipped === 1 ? "chat was" : "chats were"} empty or unreadable and left out.</p>}
+          {!!found.older && <p class="hint">{found.older} older {found.older === 1 ? "chat isn't" : "chats aren't"} shown.</p>}
           {known > 0 && <p class="hint">{known} already in Halftone. Tick one to bring in a second copy.</p>}
         </section>
         <footer>

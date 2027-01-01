@@ -212,3 +212,43 @@ test("exports leave out tool steps, and the chat list stays right after a restar
   await store.removeChat(c.id);
   assert.equal((await store.chats()).length, list.length - 1);
 });
+
+test("cleaning up a chat sends a summary from then on, keeps the history, and is counted", async () => {
+  script = (b) => ({ content: [{ type: "text", text: String(b.messages.at(-1).content).startsWith("This chat is being shortened") ? "SUMMARY" : "ok" }] });
+  const { a, c } = await newChat();
+  assert.equal((await call("POST", `chats/${c.id}/clean`, {})).status, 400, "nothing to clean yet");
+  for (const text of ["first " + "words ".repeat(3000), "second", "third"]) await say(c.id, text);
+  const r = await json(call("POST", `chats/${c.id}/clean`, { focus: "the recipe" }));
+  assert.match(mock.requests.at(-1).messages.at(-1).content, /Most of all, keep: the recipe$/);
+  assert.ok(r.after < r.before / 2, `${r.before} to ${r.after}`);
+  assert.equal(r.items.filter((i: any) => i.kind === "user").length, 3);
+  assert.ok(r.items.some((i: any) => i.kind === "notice"));
+  const events = await say(c.id, "fourth");
+  const sent = mock.requests.at(-1).messages;
+  assert.match(sent[0].content, /SUMMARY/);
+  assert.deepEqual([sent[1].content, sent.at(-1).content], ["second", "fourth"]);
+  const { meter } = events.find((e) => e.type === "meter");
+  assert.ok(meter.context > 0 && meter.cacheUntil > Date.now() && meter.spent.week > 0);
+  assert.ok((await json(call("GET", "usage"))).agents.some((x: any) => x.id === a.id));
+  const fills = await json(call("GET", `chats/${c.id}/context`)), fresh = await json(call("GET", `agents/${a.id}/context`));
+  assert.ok(fills.measured && fills.compactedAt > Date.now() - 60_000 && fills.parts.some((p: any) => p.key === "summary"));
+  assert.ok(fresh.total > 0 && fresh.parts[0].tokens === 0);
+  script = () => ({ content: [] });
+  for (let i = 0; i < 2; i++) await call("POST", `chats/${c.id}/messages`, { text: "more ".repeat(3000) }).then((x) => x.text());
+  const before = (await store.chat(c.id))!.trim;
+  assert.equal((await call("POST", `chats/${c.id}/clean`, {})).status, 400, "an empty summary changes nothing");
+  assert.deepEqual((await store.chat(c.id))!.trim, before);
+});
+
+test("the saver's settings reach Claude, and a used-up budget stops new messages when asked", async () => {
+  script = () => ({ content: [{ type: "text", text: "ok" }] });
+  const { c } = await newChat();
+  await call("PUT", "saver", { compactAt: 50, cache: "1h", fiveHours: 0.01, week: 1000, stop: false });
+  await say(c.id, "hi " + "x ".repeat(9000));
+  const sent = mock.requests.at(-1);
+  assert.equal(sent.cache_control.ttl, "1h");
+  assert.equal(sent.context_management.edits[0].trigger.value, 50_000);
+  await call("PUT", "saver", { fiveHours: 0.01, stop: true });
+  assert.equal((await call("POST", `chats/${c.id}/messages`, { text: "again" })).status, 402);
+  await call("PUT", "saver", {});
+});

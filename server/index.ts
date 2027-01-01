@@ -22,4 +22,6 @@ server.on("error", (e: NodeJS.ErrnoException) => {
     : e.message);
   process.exit(1);
 });
+void server.connections.start();
+for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => void server.connections.close().finally(() => process.exit(0)));
 server.listen(port, "127.0.0.1", () => console.log(`Halftone is ready: http://localhost:${port}`));

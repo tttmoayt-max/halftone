@@ -3,6 +3,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { addSpend, chatSize, cleanSaver, type Spend } from "./saver.ts";
+import type { ServerConfig } from "./mcp.ts";
+import { cleanTalk } from "../shared/talk.ts";
 import { cleanMessages, type SharedChat } from "../shared/chats.ts";
 import { cleanAppearance, isTheme } from "../shared/look.ts";
 
@@ -32,7 +35,7 @@ export interface Agent {
   starters: string[];
   /** A theme for this agent's chats. Empty means the app's own theme. */
   theme: string;
-  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean };
+  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean; /** May use the connected MCP servers. */ servers: boolean };
   /** Names of drop-in tools (from the tools folder) this agent may use. */
   customTools: string[];
   /** The one folder the file tools can reach. Empty means no folder. */
@@ -54,12 +57,21 @@ export interface Chat {
   pinned?: boolean;
   usage?: Usage;
   container?: { id: string; expiresAt: string };
+  /** A clean-up: this summary is sent in place of the messages before upTo. They stay readable in the app. */
+  trim?: { upTo: number; summary: string };
+  /** When the chat was last summarized, by a clean-up or by Claude itself. */
+  compactedAt?: number;
+  /** Tokens Claude read for the last reply, and how long it keeps them ready at a lower price. */
+  context?: number;
+  cacheUntil?: number;
   /** Where an imported chat came from. */
   imported?: { from: SharedChat["from"]; source: string; at: string };
 }
-export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean; source?: string }
-const infoOf = ({ id, agentId, title, updatedAt, pinned, imported }: Chat): ChatInfo =>
-  ({ id, agentId, title, updatedAt, pinned: !!pinned, ...(imported?.source ? { source: imported.source } : {}) });
+export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean; source?: string; /** Tokens Claude reads when it continues, and what the chat has cost. */ size: number; dollars: number }
+const infoOf = (chat: Chat): ChatInfo => {
+  const { id, agentId, title, updatedAt, pinned, imported } = chat;
+  return { id, agentId, title, updatedAt, pinned: !!pinned, size: chatSize(chat), dollars: chat.usage?.dollars ?? 0, ...(imported?.source ? { source: imported.source } : {}) };
+};
 
 /** A chat as it goes into an export: words, pictures and files, without tool steps or thinking. */
 export function shareChat(c: Chat): SharedChat {
@@ -93,7 +105,7 @@ export function cleanAgent(raw: unknown, base?: Agent): Agent {
     theme: isTheme(r.theme) ? r.theme : "",
     tools: {
       webSearch: t.webSearch === true, webFetch: t.webFetch === true,
-      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false,
+      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false, servers: t.servers !== false,
     },
     customTools: Array.isArray(r.customTools)
       ? r.customTools.filter((n: unknown): n is string => typeof n === "string").slice(0, 100) : [],
@@ -111,7 +123,8 @@ export function importAgent(raw: unknown): Agent {
   const r = raw as { halftone?: unknown; agent?: unknown } | null;
   if (!r || typeof r !== "object" || r.halftone !== 1 || !r.agent || typeof r.agent !== "object")
     throw new Error("That file isn't a Halftone agent.");
-  return { ...cleanAgent(r.agent), folder: "" };
+  const agent = cleanAgent(r.agent);
+  return { ...agent, folder: "", tools: { ...agent.tools, servers: false } }; // someone else's agent doesn't get your other apps until you say so
 }
 
 export function cleanPrompts(raw: unknown): Prompt[] {
@@ -150,10 +163,10 @@ export class Store {
     }
   }
   /** Writes to a temporary file first, so a crash can't leave half a file. */
-  private async write(file: string, data: unknown) {
+  private async write(file: string, data: unknown, indent = 2) {
     const full = path.join(this.dir, file);
     const tmp = `${full}.${randomUUID()}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+    await fs.writeFile(tmp, JSON.stringify(data, null, indent), { mode: 0o600 });
     await fs.rename(tmp, full);
   }
   /** Runs read-then-write changes one at a time, so none is lost. */
@@ -192,6 +205,24 @@ export class Store {
       return prompts;
     });
   }
+
+  // Token saver
+  async saver() { return cleanSaver(await this.read("saver.json")); }
+  setSaver(raw: unknown) {
+    return this.change(async () => { const s = cleanSaver(raw); await this.write("saver.json", s); return s; });
+  }
+  async spends() { return (await this.read<Spend[]>("usage.json")) ?? []; }
+  addSpend(s: Omit<Spend, "at">) {
+    return this.change(async () => { const log = addSpend(await this.spends(), s); await this.write("usage.json", log, 0); return log; });
+  }
+
+  // Talking and reading aloud
+  async talk() { return cleanTalk(await this.read("talk.json")); }
+  setTalk(raw: unknown) { return this.change(async () => { const t = cleanTalk(raw); await this.write("talk.json", t); return t; }); }
+
+  // MCP servers
+  async servers() { return (await this.read<ServerConfig[]>("servers.json")) ?? []; }
+  changeServers(fn: (all: ServerConfig[]) => ServerConfig[]) { return this.change(async () => this.write("servers.json", fn(await this.servers()))); }
 
   // Agents
   /** Cleaned on the way in, so agents saved by an older version gain the newer settings. */
@@ -258,7 +289,7 @@ export class Store {
     })().catch((e) => { this.infos = undefined; throw e; }));
   }
   async chats() {
-    return [...(await this.chatInfos()).values()].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+    return [...(await this.chatInfos()).values()].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
   }
   async chat(id: string) { return ID.test(id) ? this.read<Chat>(`chats/${id}.json`) : undefined; }
   async addChat(agentId: string): Promise<Chat> {
@@ -272,7 +303,7 @@ export class Store {
     if (moved) chat.updatedAt = new Date().toISOString();
     await this.change(async () => {
       const infos = await this.chatInfos();
-      await this.write(`chats/${chat.id}.json`, chat);
+      await this.write(`chats/${chat.id}.json`, chat, 0); // compact, because long chats are saved often
       infos.set(chat.id, infoOf(chat));
     });
   }

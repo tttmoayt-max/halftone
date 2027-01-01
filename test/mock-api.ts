@@ -15,12 +15,13 @@ export async function startMock(script: Script, port = 0) {
     if (req.headers.authorization !== "Bearer test-key") return fail(401, "authentication_error", "invalid x-api-key");
     if (req.url?.startsWith("/v1/models")) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [], has_more: false, first_id: null, last_id: null }));
     const body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+    if (req.url?.startsWith("/v1/messages/count_tokens")) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ input_tokens: 8 + Math.ceil(JSON.stringify([body.system ?? "", body.tools ?? []]).length / 4) }));
     requests.push({ ...body, betas: req.headers["anthropic-beta"] });
     const reply = script(body);
     const ev = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
     const wait = () => new Promise((r) => setTimeout(r, reply.delay ?? 0));
     res.writeHead(200, { "content-type": "text/event-stream" });
-    ev("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+    ev("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 3, cache_creation_input_tokens: Math.ceil(JSON.stringify([body.system, body.tools, body.messages]).length / 4), cache_read_input_tokens: 0, output_tokens: 1 } } });
     for (const [index, b] of reply.content.entries()) {
       if (b.type === "text") {
         ev("content_block_start", { index, content_block: { type: "text", text: "" } });
@@ -50,6 +51,7 @@ export const demo: Script = (body) => {
     return { delay: 30, content: [{ type: "text", text: `The tool said: ${last.content[0].content}` }] };
   const t = String(last.content).toLowerCase();
   const use = (name: string, input: object) => ({ stop_reason: "tool_use", content: [{ type: "thinking", thinking: "I should use a tool for this.", signature: "" }, { type: "tool_use", id: `toolu_${body.messages.length}`, name, input }] });
+  if (t.startsWith("this chat is being shortened")) return { delay: 40, content: [{ type: "text", text: "They want a garden plan. Tomatoes go in bed A, with basil beside them." }] };
   if (t.includes("write")) return use("write_file", { path: "hello.txt", content: "Hello from Halftone\n" });
   if (t.includes("haunted")) return use("change_look", { theme: "spellbook", colors: { bg: "#120b1c", ink: "#efe6ff", accent: "#9dff57" }, layout: "floating", frame: "neon", emblem: "flame", background: "rain", titleFont: "fantasy", save_as: "Haunted ship" });
   if (t.includes("css")) return use("write_css", { css: ".user{letter-spacing:3px}" });

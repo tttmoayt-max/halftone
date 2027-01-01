@@ -11,6 +11,7 @@ import rollDice from "../tools/roll-dice.ts";
 const TITLE_BAR = 34;
 let window: BrowserWindow | undefined;
 let home = "";
+let connections: { close: () => Promise<void> } | undefined;
 
 async function startServer() {
   const store = new Store();
@@ -19,6 +20,8 @@ async function startServer() {
   const custom = [rollDice, ...tools.filter((t) => t.name !== rollDice.name)];
   const server = createApp({ store, custom, problems, publicDir: path.join(import.meta.dirname, "public") });
   await new Promise<void>((done, fail) => server.once("error", fail).listen(0, "127.0.0.1", done)); // any free port, this computer only
+  connections = server.connections;
+  void server.connections.start();
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
@@ -50,8 +53,9 @@ function createWindow() {
   });
   w.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
   w.webContents.on("will-navigate", (e, url) => { if (new URL(url).origin !== home) { e.preventDefault(); openOutside(url); } });
-  void w.loadURL(`${home}/?desktop`);
+  return w;
 }
+const show = (w: BrowserWindow) => w.loadURL(`${home}/?desktop`);
 
 const menu = () => Menu.buildFromTemplate([
   ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
@@ -66,14 +70,28 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("activate", () => { if (!window && home) createWindow(); });
+  // Programs started for MCP servers get a moment to close, so none is left running.
+  app.on("before-quit", (e) => {
+    if (!connections) return;
+    e.preventDefault();
+    const closing = connections; connections = undefined;
+    void closing.close().catch(() => {}).finally(() => app.quit());
+  });
+  app.on("activate", () => { if (!window && home) void show(createWindow()); });
   app.whenReady().then(async () => {
-    // The page only needs to copy text; it gets no camera, location or other access.
-    session.defaultSession.setPermissionRequestHandler((_w, permission, answer) => answer(permission === "clipboard-sanitized-write"));
-    session.defaultSession.setPermissionCheckHandler((_w, permission) => permission === "clipboard-sanitized-write");
+    // The page can copy text and, for talking, use the microphone. It gets no camera, location or other access.
+    session.defaultSession.setPermissionRequestHandler((_w, permission, answer, details) => {
+      const types = (details as Electron.MediaAccessPermissionRequest).mediaTypes;
+      answer(permission === "clipboard-sanitized-write" || (permission === "media" && types?.length === 1 && types[0] === "audio" && new URL(details.requestingUrl).origin === home));
+    });
+    session.defaultSession.setPermissionCheckHandler((_w, permission, origin, details) =>
+      permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaType === "audio" && !!home && new URL(origin).origin === home));
     Menu.setApplicationMenu(menu());
-    home = await startServer();
-    createWindow();
+    const starting = startServer(); // at the same time as the window, so the app opens sooner
+    starting.catch(() => {}); // reported below
+    const w = createWindow();
+    home = await starting;
+    if (!w.isDestroyed()) void show(w);
   }).catch((e) => {
     dialog.showErrorBox("Halftone couldn't start", (e as Error).message);
     app.quit();

@@ -2,9 +2,13 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { contrast, DEFAULT_APPEARANCE, OPTIONS, resolveLook, saveLook, SCENES, THEMES, wear, type Appearance, type SceneId } from "../shared/look.ts";
 import { call, type Agent, type AppState, type Note, type Prompt } from "./api.ts";
+import { Check, Choice, Range } from "./fields.tsx";
 import { fileName, saveFile, shrink } from "./files.ts";
 import { chime, Emblem, skipCss, ThemeCard } from "./look.tsx";
+import { Connections } from "./servers.tsx";
+import { VoiceTab } from "./talk.tsx";
 import { TEMPLATES } from "./templates.ts";
+import type { Talk } from "../shared/talk.ts";
 
 export function Panel(p: { title: string; onClose: () => void; children: ComponentChildren; class?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -20,23 +24,6 @@ export function Panel(p: { title: string; onClose: () => void; children: Compone
   );
 }
 
-function Choice<T extends string>(p: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <fieldset class="choice"><legend>{p.label}</legend>
-      <div>{p.options.map(([v, name]) => (
-        <label key={v}><input type="radio" name={p.label} checked={p.value === v} onChange={() => p.onChange(v)} /><span>{name}</span></label>
-      ))}</div>
-    </fieldset>
-  );
-}
-
-const Check = (p: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) => (
-  <label class="check"><input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.currentTarget.checked)} />
-    <span><b>{p.label}</b><small>{p.hint}</small></span></label>
-);
-const Range = (p: { label: string; min: number; max: number; value: number; onChange: (v: number) => void }) => (
-  <label class="field">{p.label}: {p.value}<input type="range" min={p.min} max={p.max} value={p.value} onInput={(e) => p.onChange(Number(e.currentTarget.value))} /></label>
-);
 const pickFile = (accept: string) => new Promise<File | undefined>((done) => {
   const i = document.createElement("input");
   i.type = "file"; i.accept = accept;
@@ -53,12 +40,12 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 /** Every value of one option, with friendly names. */
 const all = <K extends keyof typeof OPTIONS>(k: K) => OPTIONS[k].map((v) => [v, NAMES[v] ?? cap(v)]) as [Appearance[K], string][];
 
-type Tab = "look" | "motion" | "layout" | "text" | "agent" | "prompts" | "key" | "css";
-const TABS: [Tab, string][] = [["look", "Theme"], ["layout", "Shape"], ["agent", "Emblem"], ["text", "Text"], ["motion", "Effects"], ["prompts", "Prompts"], ["key", "API key"], ["css", "Advanced"]];
+export type Tab = "voice" | "servers" | "look" | "motion" | "layout" | "text" | "agent" | "prompts" | "key" | "css";
+const TABS: [Tab, string][] = [["look", "Theme"], ["layout", "Shape"], ["agent", "Emblem"], ["text", "Text"], ["motion", "Effects"], ["voice", "Voice"], ["servers", "Connections"], ["prompts", "Prompts"], ["key", "API key"], ["css", "Advanced"]];
 
 export function Settings(p: {
   state: AppState; agentTheme: string; dark: boolean; motion: string; start?: Tab; onTheme: (id: string) => void; reload: () => Promise<void>;
-  onAppearance: (a: Appearance, note?: string) => void; onPicture: () => void; onClose: () => void;
+  onAppearance: (a: Appearance, note?: string) => void; onPicture: () => void; onTalk: (t: Talk) => void; onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(p.start ?? (p.state.key.saved ? "look" : "key"));
   const [problem, setProblem] = useState("");
@@ -102,6 +89,8 @@ export function Settings(p: {
           <Choice label="Title effect" value={a.titles} options={all("titles").map(([v, n]) => [v, v === "outline" ? "Pop-out" : n])} onChange={(titles) => look({ titles })} />
           <Range label="Text size" min={13} max={22} value={a.textSize} onChange={(textSize) => look({ textSize })} />
         </section>}
+        {tab === "voice" && <VoiceTab talk={p.state.talk} canSpeak={p.state.canSpeak} onTalk={p.onTalk} />}
+        {tab === "servers" && <Connections reload={p.reload} />}
         {tab === "prompts" && <Prompts prompts={p.state.prompts} reload={p.reload} fail={fail} />}
         {tab === "key" && <KeyTab state={p.state} reload={p.reload} fail={fail} />}
         {tab === "css" && <Advanced a={a} look={look} problems={p.state.problems} fail={fail} />}
@@ -246,7 +235,7 @@ const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", hig
 export type AgentDraft = Omit<Agent, "id" | "createdAt">;
 export const newAgent = (model: string): AgentDraft => ({
   name: "", icon: "●", instructions: "", model, effort: "medium", tone: "natural", length: "natural", starters: [], theme: "", folder: "", customTools: [],
-  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true },
+  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true, servers: true },
 });
 
 export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Agent) => void; onDeleted: () => void; onClose: () => void }) {
@@ -313,6 +302,7 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
           <Check label="Restyle the app" hint="Can change the theme when you ask. Asks you before writing CSS." checked={d.tools.look} onChange={(on) => tool({ look: on })} />
           <Check label="Files" hint="Reads one folder. Asks you before changing any file." checked={d.tools.files} onChange={(files) => tool({ files })} />
           {d.tools.files && <label class="field">Folder<input value={d.folder} placeholder="C:\Users\you\Documents\Agent or /home/you/agent" spellcheck={false} onInput={(e) => set({ folder: e.currentTarget.value })} /></label>}
+          <Check label="Connected apps" hint={p.state.servers.length ? `Uses your MCP servers: ${p.state.servers.join(", ")}.` : "Uses your MCP servers. Add them in Settings, Connections."} checked={d.tools.servers} onChange={(servers) => tool({ servers })} />
           {p.state.customTools.map((t) => (
             <Check key={t.name} label={t.name.replace(/[_-]/g, " ")} hint={`${t.description}${t.asks ? " Asks you first." : ""}`} checked={d.customTools.includes(t.name)}
               onChange={(on) => setDraft((now) => ({ ...now, customTools: [...now.customTools.filter((n) => n !== t.name), ...(on ? [t.name] : [])] }))} />
