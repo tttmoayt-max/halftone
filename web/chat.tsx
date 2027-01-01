@@ -27,14 +27,22 @@ const TOOL_WORDS: Record<string, [string, string]> = {
   read_notes: ["Reading notes", "Read notes"], change_look: ["Restyling the app", "Restyled the app"], write_css: ["Writing styles", "Wrote styles"], save_note: ["Saving a note", "Saved a note"], delete_note: ["Deleting a note", "Deleted a note"],
   code_execution: ["Running code", "Ran code"], bash_code_execution: ["Running code", "Ran code"], text_editor_code_execution: ["Working on code", "Worked on code"],
 };
-const title = (name: string) => name.replace(/[_-]/g, " ");
+/** What the Unity project tools are doing, whatever their connection is called. */
+const PROJECT_WORDS: Record<string, [string, string]> = {
+  project_find: ["Looking for files", "Looked for files"], project_search: ["Searching the project", "Searched the project"], project_read: ["Reading a file", "Read a file"],
+  project_edit: ["Editing a file", "Edited a file"], project_write: ["Writing a file", "Wrote a file"], project_backups: ["Checking backups", "Checked backups"], project_restore: ["Putting a backup back", "Put a backup back"],
+  cloud_status: ["Checking for updates", "Checked for updates"], cloud_get_latest: ["Updating your project", "Checked and updated your project"], cloud_clashes: ["Comparing versions", "Compared versions"], cloud_their_version: ["Reading the others' version", "Read the others' version"], cloud_upload: ["Uploading your work", "Uploaded your work"],
+};
+const ASKING: Record<string, string> = { project_edit: "edit a file", project_write: "write a file", project_restore: "put a backup back", cloud_get_latest: "update your project", cloud_upload: "upload your work" };
+const last = (name: string) => name.split("__").at(-1)!;
+const title = (name: string) => name.replace(/[_-]+/g, " ");
 
 export const Working = ({ kind, look, emblem, motion }: { kind: Appearance["working"]; look: Colors; emblem: Appearance["emblem"]; motion: string }) => kind === "emblem"
   ? <span class="working emblem-working" role="status" aria-label="Working"><Emblem kind={emblem} look={look} size={64} motion={motion} working /></span>
   : <span class={`working ${kind}`} role="status" aria-label="Working"><i /><i /><i /><i /><i /></span>;
 
 function ToolStep({ item }: { item: Extract<Item, { kind: "tool" }> }) {
-  const words = TOOL_WORDS[item.name];
+  const words = TOOL_WORDS[item.name] ?? (item.name.includes("__") ? PROJECT_WORDS[last(item.name)] : undefined);
   const input = (item.input ?? {}) as Record<string, unknown>;
   const detail = [input.query, input.url, input.path, input.text].find((v) => typeof v === "string") as string | undefined;
   const label = item.status === "failed" ? `Didn't finish: ${title(item.name)}`
@@ -272,10 +280,11 @@ export function Chat(p: {
           })}
           {live?.approval && p.chatId && (
             <section class="approval" aria-label="Approval needed">
-              <h2>Allow {p.agent.name} to {{ write_file: "write a file", edit_file: "edit a file", write_css: "change the app's CSS" }[live.approval.name] ?? `use ${title(live.approval.name)}`}?</h2>
+              <h2>Allow {p.agent.name} to {{ write_file: "write a file", edit_file: "edit a file", write_css: "change the app's CSS" }[live.approval.name] ?? ASKING[last(live.approval.name)] ?? `use ${title(live.approval.name)}`}?</h2>
               <pre>{live.approval.preview}</pre>
               <div class="actions">
                 <button class="solid" onClick={() => act(answer(p.chatId!, true))}>Allow</button>
+                {!live.approval.always && <button onClick={() => act(answer(p.chatId!, true, true))}>Allow all until it's done</button>}
                 <button onClick={() => act(answer(p.chatId!, false))}>Don't allow</button>
               </div>
             </section>

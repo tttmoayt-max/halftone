@@ -77,7 +77,13 @@ Open your project from Unity Hub. Halftone notices it and offers to connect, abo
 
 To connect, Halftone puts a small script in `Assets/HalftoneConnect`. Unity runs it, and it adds the connector to your project if it isn't there (this needs [Git](https://git-scm.com)), turns on its direct connection (Stdio), and deletes itself. Unity remembers this, so you only do it once for each project.
 
-Halftone asks before each change unless you choose Never. Looking around never asks. Keep a backup or use version control, because an agent can change or delete things in your project.
+Agents can also search, read and edit the project's files, run their own C# in the editor, take pictures to check their work, and fix their own errors.
+
+**Updating.** If your project uses Unity Version Control, ask an agent to "update my project". It brings in the other developers' newest work, keeps yours, and joins files you both changed. If some can't be joined, nothing is changed until you choose. It can also upload your work, and always asks before that.
+
+**Asking first.** Halftone asks before each change unless you choose Never, or Allow all until it's done. Looking around never asks.
+
+**Backups.** Before an agent's first change in each answer, Halftone copies what's new in Assets, Packages and ProjectSettings to its own data folder, and keeps the last 20 backups. The first one copies the whole project, so it needs that much disk space. To go back, open Settings, Connections, Backups. Keep your own backups of important work too.
 
 ## Connect your other apps
 
@@ -111,7 +117,7 @@ Copy [`tools/roll-dice.ts`](tools/roll-dice.ts), change it, and restart Halftone
 | `server/voice.ts`, `web/voice.tsx` | Talking instead of typing |
 | `shared/talk.ts`, `web/talk.tsx`, `server/speak.ts` | Voice settings and reading aloud |
 | `server/mcp.ts`, `web/servers.tsx` | MCP servers |
-| `server/unity.ts` | Unity |
+| `server/unity.ts`, `server/unity-project.ts` | Unity: connecting, project files, backups and version control |
 | `server/context.ts`, `web/context.tsx` | What fills a chat |
 | `server/plan.ts` | Your Claude plan's limits |
 | `server/saver.ts`, `web/saver.tsx` | The token bar, budgets and dashboard |

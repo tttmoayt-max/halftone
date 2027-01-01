@@ -207,10 +207,12 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((done, sto
   signal?.addEventListener("abort", () => { clearTimeout(t); stop(signal.reason); }, { once: true });
 });
 /** Unity can't be reached while it restarts its scripts, which happens after every edit to one. This waits for it to come back. */
-export async function whenBack<T>(step: () => Promise<T>, saidBy: (r: T) => string, signal?: AbortSignal, o = { wait: 120_000, every: 1500, isOpen: async () => (await openEditors()).length > 0 }): Promise<T> {
-  for (const end = Date.now() + o.wait; ;) {
+export async function whenBack<T>(step: () => Promise<T>, saidBy: (r: T) => string, signal?: AbortSignal, o: { wait?: number; every?: number; isOpen?: () => Promise<boolean> } = {}): Promise<T> {
+  // The connector can miss Unity for a moment even when nothing is wrong, so try again soon.
+  const { wait = 120_000, every = 400, isOpen = async () => (await openEditors()).length > 0 } = o;
+  for (const end = Date.now() + wait; ;) {
     const r = await step();
-    if (!away(saidBy(r)) || Date.now() > end || !(await o.isOpen())) return r;
-    await pause(o.every, signal);
+    if (!away(saidBy(r)) || Date.now() > end || !(await isOpen())) return r;
+    await pause(every, signal);
   }
 }

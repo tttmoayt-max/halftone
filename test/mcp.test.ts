@@ -36,13 +36,13 @@ after(async () => { await app.connections.close(); app.closeAllConnections(); ap
 const call = async (method: string, url: string, body?: unknown): Promise<any> => (await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}/api/${url}`, {
   method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) })).json();
 const settled = async () => { for (;;) { const o = await call("GET", "servers"); if (!o.servers.some((s: any) => s.state === "starting")) return o; await new Promise((r) => setTimeout(r, 50)); } };
-async function say(chatId: string, text: string, allow = true) {
+async function say(chatId: string, text: string, allow = true, all = false) {
   const res = await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}/api/chats/${chatId}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
   const events: any[] = [];
   let rest = "";
   for await (const part of res.body!.pipeThrough(new TextDecoderStream())) {
     const lines = (rest + part).split("\n"); rest = lines.pop()!;
-    for (const l of lines) { const e = JSON.parse(l); events.push(e); if (e.type === "approval") await call("POST", `approvals/${e.id}`, { allow }); }
+    for (const l of lines) { const e = JSON.parse(l); events.push(e); if (e.type === "approval") await call("POST", `approvals/${e.id}`, { allow, all }); }
   }
   return events;
 }
@@ -85,6 +85,15 @@ test("an agent uses a server's tools, asking before changes but not before looki
   assert.equal(mock.requests.at(-1).messages.at(-1).content[0].content[1].type, "image");
   const item = (await call("GET", `chats/${chat.id}`)).items.findLast((i: any) => i.kind === "tool");
   assert.deepEqual([item.result, item.pictures.length], ["key hidden", 1]);
+
+  // "Allow all" lasts for one answer.
+  const twice = (body: any): Reply => body.messages.at(-1).content[0]?.tool_use_id === "toolu_b" ? { content: [{ type: "text", text: "done" }] }
+    : { stop_reason: "tool_use", content: [{ type: "tool_use", id: Array.isArray(body.messages.at(-1).content) && body.messages.at(-1).content[0]?.type === "tool_result" ? "toolu_b" : "toolu_a", name: "studio__paint_it", input: { color: "red" } }] };
+  for (const [all, asked] of [[false, 2], [true, 1], [true, 1]] as const) {
+    script = twice;
+    events = await say(chat.id, "paint twice", true, all);
+    assert.deepEqual([events.filter((e) => e.type === "approval").length, events.filter((e) => e.type === "result" && e.ok).length], [asked, 2]);
+  }
 
   await call("PUT", "servers/studio", { ask: "never" });
   script = use("studio__paint_it", { color: "none" });

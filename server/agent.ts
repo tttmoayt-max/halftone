@@ -19,14 +19,15 @@ export type Item =
 export type LiveEvent =
   | { type: "text" | "thinking" | "notice" | "error"; text: string }
   | { type: "tool"; id: string; name: string; input: unknown }
-  | { type: "approval"; id: string; name: string; preview: string }
+  | { type: "approval"; id: string; name: string; preview: string; /** Can't be allowed along with everything else. */ always?: boolean }
   | { type: "result"; id: string; ok: boolean; text: string; pictures?: string[] }
   | { type: "usage"; usage: Usage }
   | { type: "meter"; meter: Meter }
   | { type: "look"; appearance: Appearance }
   | { type: "done" };
 
-const MAX_STEPS = 50;
+/** How many steps one answer may take. Building in Unity takes many small ones. */
+const MAX_STEPS = 50, MAX_BUILDING = 250;
 
 export function makeClient(apiKey: string) {
   // Set both here so nothing in the environment can swap the sign-in or send the key anywhere else.
@@ -35,13 +36,14 @@ export function makeClient(apiKey: string) {
 
 /** Approvals waiting for a click. */
 export class Approvals {
-  private waiting = new Map<string, (ok: boolean) => void>();
-  ask(id: string, signal: AbortSignal): Promise<boolean> {
+  private waiting = new Map<string, (ok: boolean, all?: boolean) => void>();
+  /** True or false, or "all" if the person also allowed everything else in this answer. */
+  ask(id: string, signal: AbortSignal): Promise<boolean | "all"> {
     return new Promise((resolve) => {
-      const finish = (ok: boolean) => {
+      const finish = (ok: boolean, all = false) => {
         this.waiting.delete(id);
         signal.removeEventListener("abort", stop);
-        resolve(ok);
+        resolve(ok && all ? "all" : ok);
       };
       const stop = () => finish(false);
       if (signal.aborted) return resolve(false);
@@ -49,9 +51,9 @@ export class Approvals {
       this.waiting.set(id, finish);
     });
   }
-  answer(id: string, ok: boolean) {
+  answer(id: string, ok: boolean, all = false) {
     const finish = this.waiting.get(id);
-    finish?.(ok);
+    finish?.(ok, all);
     return !!finish;
   }
 }
@@ -280,6 +282,8 @@ export function toItems(messages: Param[], trimmed = 0): Item[] {
 export interface RunOptions {
   client: Anthropic; store: Store; agent: Agent; chat: Chat; custom: Tool[];
   approvals: Approvals; signal: AbortSignal; send: (e: LiveEvent) => void;
+  /** Connected apps the person allowed everything for, until this answer ends. */
+  allowed?: Set<string>;
 }
 
 /** Runs one tool call. Always returns a result, because every call must be answered. */
@@ -298,12 +302,14 @@ async function runTool(call: Anthropic.Beta.BetaToolUseBlock, tools: Tool[], o: 
   const problem = checkInput(tool, call.input);
   if (problem) return answer(false, problem);
   try {
-    if (typeof tool.needsApproval === "function" ? tool.needsApproval(call.input) : tool.needsApproval) {
+    if ((typeof tool.needsApproval === "function" ? tool.needsApproval(call.input) : tool.needsApproval) && (tool.always || !tool.server || !o.allowed?.has(tool.server))) {
       const preview = tool.preview ? await tool.preview(call.input) : JSON.stringify(call.input, null, 2);
       const id = randomUUID();
       const decision = o.approvals.ask(id, o.signal);
-      o.send({ type: "approval", id, name: tool.name, preview });
-      if (!(await decision)) return answer(false, o.signal.aborted ? "Stopped by the person." : "The person said no to this.");
+      o.send({ type: "approval", id, name: tool.name, preview, ...(tool.always || !tool.server ? { always: true } : {}) });
+      const said = await decision;
+      if (said === "all" && tool.server) o.allowed?.add(tool.server);
+      if (!said) return answer(false, o.signal.aborted ? "Stopped by the person." : "The person said no to this.");
     }
     const result = await tool.run(call.input, { signal: o.signal });
     return answer(true, tool.server ? result : String(result));
@@ -315,6 +321,7 @@ async function runTool(call: Anthropic.Beta.BetaToolUseBlock, tools: Tool[], o: 
 /** Answers one message: asks Claude, runs its tools, and repeats until it is finished. */
 export async function runAgent(o: RunOptions, content: string | Block[]) {
   const { chat, store, send, signal } = o;
+  o.allowed = new Set();
   const tools = toolsFor(o.agent, store, o.custom, (appearance) => send({ type: "look", appearance }));
   if (chat.title === "New chat") {
     const words = typeof content === "string" ? content : content.map((b) => (b.type === "text" ? b.text : "")).join(" ");
@@ -325,7 +332,8 @@ export async function runAgent(o: RunOptions, content: string | Block[]) {
 
   const saver = await store.saver();
   let badJson = 0;
-  for (let step = 0; step < MAX_STEPS; step++) {
+  const most = tools.some((t) => t.name.endsWith("__project_edit")) ? MAX_BUILDING : MAX_STEPS;
+  for (let step = 0; step < most; step++) {
     if (signal.aborted) return;
     const over = step > 0 ? overBudget(saver, spentOf(await store.spends())) : undefined;
     if (over) { send({ type: "notice", text: over }); return; }
@@ -392,5 +400,5 @@ export async function runAgent(o: RunOptions, content: string | Block[]) {
     if (reply.stop_reason === "model_context_window_exceeded") send({ type: "notice", text: "This chat is too long for the model. Start a new one." });
     return;
   }
-  send({ type: "notice", text: `Paused after ${MAX_STEPS} steps. Say “continue” to keep going.` });
+  send({ type: "notice", text: `Paused after ${most} steps. Say “continue” to keep going.` });
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ServerInfo } from "../server/mcp.ts";
+import type { Backup } from "../server/unity-project.ts";
 import type { UnityProject, UnityState } from "../server/unity.ts";
 import { call } from "./api.ts";
 
@@ -31,6 +32,28 @@ const going = (p: UnityProject) => p.step === "installing" ? `${p.name}: Unity i
   : p.step === "waiting" ? `Click the Unity window once, so ${p.name} notices Halftone.${p.slow ? " If it's playing your game, stop it. If its Console shows red errors, those need fixing first." : ""}`
     : `Connecting to ${p.name}. Unity is restarting its scripts, which can take a minute.`;
 
+/** The copies Halftone made before changing a project, and a way back to each. */
+function BackupList({ p }: { p: UnityProject }) {
+  const [all, setAll] = useState<Backup[]>();
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const look = () => call<Backup[]>("POST", "unity/backups", { path: p.path }).then(setAll, (e) => setSaid(e.message));
+  const restore = async (b: Backup) => {
+    if (!confirm(`Put ${p.name} back to how it was at ${new Date(b.at).toLocaleString()}? Everything changed since then is undone, including your own work. Halftone makes a backup before it starts.`)) return;
+    setBusy(true); setSaid("Putting it back…");
+    try { const r = await call<{ changed: number }>("POST", "unity/restore", { path: p.path, backup: b.id }); setSaid(`Done. ${r.changed} ${r.changed === 1 ? "file" : "files"} put back.`); await look(); } catch (e) { setSaid((e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <details onToggle={(e) => { if (e.currentTarget.open) void look(); }}>
+      <summary>Backups of {p.name}</summary>
+      {said && <p role="status">{said}</p>}
+      {all && !all.length && <p class="hint">None yet. Halftone makes one before an agent's first change in each answer.</p>}
+      {all && all.length > 0 && <ul class="notes">{all.map((b) => <li key={b.id}><span>{new Date(b.at).toLocaleString()}{b.version ? <small> version {b.version}</small> : null}</span><button type="button" class="link" disabled={busy} onClick={() => restore(b)}>Put back</button></li>)}</ul>}
+    </details>
+  );
+}
+
 /** In Settings: every open project, and how to connect it. */
 export function UnitySection({ onChange }: { onChange: () => void }) {
   const u = useUnity(onChange);
@@ -47,7 +70,7 @@ export function UnitySection({ onChange }: { onChange: () => void }) {
           {!added && <label class="field">Ask me first<select value={ask} onChange={(e) => setAsk(e.currentTarget.value as ServerInfo["ask"])}><option value="changes">Before changes</option><option value="never">Never, just build</option></select></label>}
           {projects.map((p) => (
             <div class="unity-project" key={p.path} role="status">
-              {p.state === "connected" ? <p><b>Connected to {p.name}.</b> Ask an agent to change the map, write scripts or build the game.</p>
+              {p.state === "connected" ? <><p><b>Connected to {p.name}.</b> Ask an agent to change the map, write scripts, build the game, or update your project.</p><BackupList p={p} /></>
                 : p.state === "connecting" ? <p>{going(p)} {p.step === "waiting" && <button type="button" class="link" disabled={u.busy} onClick={() => u.cancel(p)}>Cancel</button>}</p>
                   : <><button type="button" class="solid" disabled={u.busy} onClick={() => u.connect(p, ask)}>Connect {p.name}</button>{p.problem && <p class="error">{p.problem}</p>}</>}
             </div>

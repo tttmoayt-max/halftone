@@ -8,6 +8,7 @@ import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotoc
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Store } from "./store.ts";
 import type { Tool } from "./tools.ts";
+import { Backups, Editor, projectTools, UNITY_GUIDE, versionOf } from "./unity-project.ts";
 import { cancelProject, connectProject, isUnity, onlyLooks, unityServer, unityState, whenBack } from "./unity.ts";
 
 export const ASKS = ["always", "changes", "never"] as const;
@@ -161,6 +162,29 @@ export class Servers {
     await this.start();
   }
   cancelUnity(project: unknown) { return cancelProject(project); }
+  /** Projects an agent can work in right now. */
+  private async openProjects() { return (await unityState()).projects.filter((p) => p.state === "connected"); }
+  /** Backs up the connected projects before the first change, and says so if it couldn't. Made anew for each answer. */
+  private backupOnce() {
+    let made: Promise<string> | undefined;
+    return () => made ??= (async () => {
+      try { for (const p of await this.openProjects()) await new Backups(this.store.dir, p.path).make(await versionOf(p.path)); return ""; }
+      catch (e) { return `\n(Halftone couldn't back the project up first: ${(e as Error).message} Tell the person.)`; }
+    })();
+  }
+  private async project(at: unknown) {
+    const p = (await unityState()).projects.find((x) => x.path === at);
+    if (!p) throw new Error("That project isn't open in Unity.");
+    return { path: p.path, backups: new Backups(this.store.dir, p.path), version: await versionOf(p.path) };
+  }
+  async unityBackups(at: unknown) { return (await this.project(at)).backups.list(); }
+  async restoreUnity(at: unknown, id: unknown) {
+    const { path, backups, version } = await this.project(at), job = () => backups.restore(String(id), undefined, version);
+    const link = [...this.links.values()].find((l) => l.state === "ready" && l.tools.some((t) => t.name === "execute_code"));
+    if (!link) return job();
+    try { return (await new Editor(path, codeIn(link)).without(job)).done; }
+    catch (e) { if ((e as { why?: string }).why === "other") return job(); throw e; }
+  }
   async change(name: string, raw: { on?: unknown; ask?: unknown }) {
     let found = false;
     await this.store.changeServers((all) => all.map((s) => {
@@ -184,7 +208,15 @@ export class Servers {
     await Promise.race([Promise.all(links.map((l) => l.settled)), new Promise((r) => { timer = setTimeout(r, wait); })]);
     clearTimeout(timer);
     const used = new Set<string>();
-    const tools = on.flatMap((c, i) => links[i].state !== "ready" ? [] : [...links[i].tools.flatMap((t) => toTool(c, links[i], t, used) ?? []), ...(links[i].shows.length ? [reader(c, links[i], used)] : [])]);
+    const tools = on.flatMap((c, i) => {
+      if (links[i].state !== "ready") return [];
+      if (!isUnity(c)) return [...links[i].tools.flatMap((t) => toTool(c, links[i], t, used) ?? []), ...(links[i].shows.length ? [reader(c, links[i], used)] : [])];
+      const pre = `${plain(c.name).slice(0, 24)}__`, before = this.backupOnce();
+      const more = projectTools({ server: c.name, pre, ask: c.ask, dataDir: this.store.dir, projects: () => this.openProjects(), before, editor: (root) => new Editor(root, codeIn(links[i])) });
+      for (const t of more) used.add(t.name);
+      const all = [...more, ...links[i].tools.flatMap((t) => toTool(c, links[i], t, used, before) ?? []), ...(links[i].shows.length ? [reader(c, links[i], used)] : [])];
+      return all.map((t) => ({ ...t, guide: [UNITY_GUIDE(pre), guideOf(links[i])].filter(Boolean).join("\n\n") }));
+    });
     const which = (state: Link["state"]) => on.filter((_, i) => links[i].state === state).map((c) => c.name);
     return { tools, starting: which("starting"), failed: which("failed") };
   }
@@ -208,7 +240,15 @@ function reader(c: ServerConfig, link: Link, used: Set<string>): Tool {
 }
 
 /** One server's tool as Halftone and Claude see it, or nothing if Claude couldn't accept it. */
-function toTool(c: ServerConfig, link: Link, t: Listed, used: Set<string>): Tool | undefined {
+const textOf = (r: { [key: string]: unknown }) => (r.content as any[] ?? []).map((b) => b.text ?? "").join("\n");
+/** Runs C# in the Unity a connection reaches. */
+const codeIn = ({ client }: Link) => async (code: string) => {
+  const r = await whenBack(() => client.callTool({ name: "execute_code", arguments: { action: "execute", code, safety_checks: false } }, undefined, { timeout: 120_000 }), textOf, undefined, { wait: 30_000 });
+  const said = JSON.parse(textOf(r));
+  if (r.isError || !said.success) throw new Error(said.message || "Unity didn't run it.");
+  return String(said.data?.result ?? "");
+};
+function toTool(c: ServerConfig, link: Link, t: Listed, used: Set<string>, before?: () => Promise<string>): Tool | undefined {
   const { client } = link;
   const full = `${plain(c.name).slice(0, 24)}__${plain(t.name)}`;
   let name = full.slice(0, 64);
@@ -223,8 +263,9 @@ function toTool(c: ServerConfig, link: Link, t: Listed, used: Set<string>): Tool
     needsApproval: c.ask === "changes" && isUnity(c) && !t.annotations?.readOnlyHint ? (i) => !onlyLooks(t.name, i) : c.ask === "always" || (c.ask === "changes" && t.annotations?.readOnlyHint !== true),
     preview: async (i) => [`${c.name}: ${t.title ?? t.name}`, ...Object.entries(i ?? {}).map(([k, v]) => `${k}:\n${typeof v === "string" ? v : JSON.stringify(v, null, 2)}`)].join("\n\n"),
     run: async (input, { signal }) => {
+      const note = before && !t.annotations?.readOnlyHint && !onlyLooks(t.name, input) ? await before() : "";
       const use = () => client.callTool({ name: t.name, arguments: input }, undefined, { signal, timeout: 600_000 });
-      const r = await (isUnity(c) ? whenBack(use, (x) => (x.content as any[] ?? []).map((b) => b.text ?? "").join("\n"), signal) : use());
+      const r = await (isUnity(c) ? whenBack(use, textOf, signal) : use());
       const text: string[] = [], pictures: { type: string; data: string }[] = [];
       for (const b of (r.content ?? []) as any[]) {
         if (b.type === "text") text.push(b.text);
@@ -234,7 +275,8 @@ function toTool(c: ServerConfig, link: Link, t: Listed, used: Set<string>): Tool
         else text.push(`(${b.type === "image" ? "a picture that's too big to show" : `something Halftone can't show: ${b.type}`})`);
       }
       if (!text.length && !pictures.length && r.structuredContent) text.push(JSON.stringify(r.structuredContent));
-      const said = shorten(text.join("\n"));
+      const settled = before && t.name === "refresh_unity" ? await new Editor("", codeIn(link)).settled(signal, 120_000) : "";
+      const said = shorten(text.join("\n")) + settled + note;
       if (r.isError) throw new Error(said || "The tool failed.");
       return pictures.length ? { text: said, pictures } : said;
     },

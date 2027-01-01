@@ -194,6 +194,13 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         await servers.connectUnity(b.path, b.ask).catch((e) => { throw new HttpError(400, e.message); });
         return servers.unity();
       }
+      case "POST unity/:id": {
+        const b = await body(req);
+        if (id === "backups") return servers.unityBackups(b.path).catch((e) => { throw new HttpError(400, e.message); });
+        if (id !== "restore") throw new HttpError(404, "Not found.");
+        if (busy.size) throw new HttpError(409, "An agent is still working. Stop it first.");
+        return servers.restoreUnity(b.path, b.backup).catch((e) => { throw new HttpError(400, e.message); });
+      }
       case "DELETE unity": await servers.cancelUnity((await body(req)).path); return servers.unity();
       case "PUT servers/:id": if (!(await servers.change(id, await body(req)))) found(undefined, "connection"); return servers.overview();
       case "POST servers/:id/retry": await servers.retry(id); return servers.overview();
@@ -273,8 +280,10 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       }
       case "POST chats/:id/messages": await send(req, res, id); return undefined;
       case "POST chats/:id/stop": busy.get(id)?.stop.abort(); return {};
-      case "POST approvals/:id":
-        if (!approvals.answer(id, (await body(req)).allow === true)) throw new HttpError(404, "That request is no longer waiting.");
+      case "POST approvals/:id": {
+        const b = await body(req);
+        if (!approvals.answer(id, b.allow === true, b.all === true)) throw new HttpError(404, "That request is no longer waiting.");
+      }
         return {};
       default: throw new HttpError(404, "Not found.");
     }

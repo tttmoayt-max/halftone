@@ -47,7 +47,7 @@ export const call = async <T = unknown>(method: string, path: string, body?: unk
 export interface Live {
   items: Item[];
   running: boolean;
-  approval?: { id: string; name: string; preview: string };
+  approval?: { id: string; name: string; preview: string; always?: boolean };
   error?: string;
   usage?: Usage;
   meter?: Meter;
@@ -147,13 +147,13 @@ export async function sendMessage(id: string, m: Outgoing) {
   changed();
 }
 
-export async function answer(id: string, allow: boolean) {
+export async function answer(id: string, allow: boolean, all = false) {
   const l = live.get(id);
   if (!l?.approval) return;
   const { id: approval } = l.approval;
   l.approval = undefined;
   changed();
-  await call("POST", `approvals/${approval}`, { allow });
+  await call("POST", `approvals/${approval}`, { allow, all });
 }
 
 /** What /compact does: Claude sums up the older part of a chat, so less is sent from then on. */

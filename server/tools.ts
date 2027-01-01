@@ -12,6 +12,8 @@ export interface Tool {
   input_schema: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
   /** Ask the person before running. Custom tools ask unless this is false. */
   needsApproval?: boolean | ((input: any) => boolean);
+  /** Ask about this one even after the person allowed everything for an answer. */
+  always?: boolean;
   /** Throws if the call can't work, so the person isn't asked about it. Returns what to show them. */
   preview?: (input: any) => Promise<string>;
   run: (input: any, context: { signal: AbortSignal }) => Promise<Result> | Result;
