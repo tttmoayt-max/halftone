@@ -1,7 +1,7 @@
 // What fills up a chat: how much of every message to Claude is talk, files, tools and instructions.
 import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
-import { requestFor, serverGuides, systemPrompt } from "./agent.ts";
+import { requestFor, serverGuides, systemPrompt, type Extras } from "./agent.ts";
 import { heldMessages, weigh, type SaverSettings } from "./saver.ts";
 import type { Agent, Chat } from "./store.ts";
 import type { Tool } from "./tools.ts";
@@ -45,8 +45,9 @@ function shareOut(total: number, sizes: number[]): number[] {
 }
 
 /** What the messages are made of, roughly. */
-function sortMessages(chat: Chat) {
+function sortMessages(chat: Chat, always: { name: string; type: string; data: string }[] = []) {
   const size = { messages: 0, files: 0, results: 0, summary: 0 }, files: ContextItem[] = [], results = new Map<string, number>(), names = new Map<string, string>();
+  for (const f of always) { const n = weigh(f.type === "text/plain" ? f.data : { type: f.type === "application/pdf" ? "document" : "image", source: { type: "base64" } }); size.files += n; files.push({ name: f.name, tokens: n }); }
   for (const [i, m] of heldMessages(chat).entries()) {
     if (i === 0 && chat.trim && typeof m.content === "string" && m.content.endsWith(chat.trim.summary)) { size.summary += weigh(m.content); continue; }
     for (const b of (typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content ?? []) as any[]) {
@@ -61,9 +62,9 @@ function sortMessages(chat: Chat) {
   return { size, files, results: [...results].map(([name, tokens]) => ({ name, tokens })) };
 }
 
-export async function contextOf(o: { agent: Agent; chat: Chat; tools: Tool[]; notes: string[]; saver: SaverSettings; count?: Count }): Promise<ContextView> {
+export async function contextOf(o: { agent: Agent; chat: Chat; tools: Tool[]; notes: string[]; saver: SaverSettings; extras?: Extras; count?: Count }): Promise<ContextView> {
   const { chat, saver } = o;
-  const request = requestFor(o.agent, chat, o.tools, saver), all = request.tools as Tools, model = String(request.model);
+  const request = requestFor(o.agent, chat, o.tools, saver, o.extras), all = request.tools as Tools, model = String(request.model);
   const from = new Map(o.tools.map((t) => [t.name, t.server]));
   const group = { servers: [] as Tools, later: [] as Tools, own: [] as Tools, tools: [] as Tools };
   for (const t of all) {
@@ -73,7 +74,7 @@ export async function contextOf(o: { agent: Agent; chat: Chat; tools: Tool[]; no
   let measured = !!o.count;
   /** Tools that run at Anthropic, like web search, come with instructions of their own that only Anthropic can measure. */
   const theirs = new Map<Tools[number], number>();
-  const system = systemPrompt(o.agent, chat), guides = serverGuides(o.tools);
+  const system = systemPrompt(o.agent, chat, o.extras), guides = serverGuides(o.tools);
   let size = { prompt: weigh(system), guides: weigh(guides), servers: weigh(group.servers), later: weigh(group.later), own: weigh(group.own), tools: weigh(group.tools) };
   if (o.count) try {
     const count = o.count, base = await count({ model });
@@ -91,7 +92,7 @@ export async function contextOf(o: { agent: Agent; chat: Chat; tools: Tool[]; no
     const shares = shareOut(tokens, sizesOf(tokens, tools));
     return tools.map((t, i) => ({ name: (t as { name: string }).name, tokens: shares[i] })).sort((a, b) => b.tokens - a.tokens);
   };
-  const talk = sortMessages(chat), kinds = ["messages", "files", "results", "summary"] as const;
+  const talk = sortMessages(chat, o.extras?.files), kinds = ["messages", "files", "results", "summary"] as const;
   const fixed = size.prompt + size.guides + size.servers + size.own + size.tools, guess = kinds.reduce((n, k) => n + talk.size[k], 0);
   // Claude reports the whole with each reply, so the messages are what's left. If tools were switched on since then, that no longer fits.
   const left = (chat.context ?? 0) - fixed, spoken = !guess ? 0 : left >= guess / 2 ? left : guess;

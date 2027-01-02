@@ -2,6 +2,8 @@ import type { Item, LiveEvent } from "../server/agent.ts";
 import type { Agent, ChatInfo, Effort, Note, Prompt, Usage } from "../server/store.ts";
 import type { Meter, Report, SaverSettings, Spent } from "../server/saver.ts";
 import type { Appearance } from "../shared/look.ts";
+import type { Artifact, Kind } from "../shared/artifacts.ts";
+import type { Profile } from "../shared/profile.ts";
 import type { Talk } from "../shared/talk.ts";
 import type { Upload } from "./files.ts";
 
@@ -19,6 +21,7 @@ export interface AppState {
   saver: SaverSettings;
   spent: Spent;
   talk: Talk;
+  profile: Profile;
   /** Whether reading aloud can use a chosen speaker on this computer. */
   canSpeak: boolean;
   /** Names of the MCP servers that are on. */
@@ -43,6 +46,9 @@ export async function request(method: string, path: string, body?: unknown) {
 export const call = async <T = unknown>(method: string, path: string, body?: unknown): Promise<T> =>
   (await request(method, path, body)).json();
 
+/** An artifact that is still being written. */
+export interface Draft { title: string; kind: Kind; language?: string; content: string }
+
 /** One chat's conversation, kept here so it carries on while you look at another chat. */
 export interface Live {
   items: Item[];
@@ -51,6 +57,10 @@ export interface Live {
   error?: string;
   usage?: Usage;
   meter?: Meter;
+  artifacts: Artifact[];
+  draft?: Draft;
+  /** The newest artifact made while watching. `n` changes each time, even if it's the same one again. */
+  made?: { id: string; n: number };
   /** While /compact runs, and how it went. */
   compacting?: boolean;
   compacted?: { text: string; bad?: boolean };
@@ -66,6 +76,9 @@ let onLook: (a: Appearance) => void = () => {};
 /** Told when an agent restyles the app. */
 export const setOnLook = (fn: typeof onLook) => { onLook = fn; };
 export const setOnMoment = (fn: typeof onMoment) => { onMoment = fn; };
+let onTitle: () => void = () => {};
+/** Told when a new chat gets its name. */
+export const setOnTitle = (fn: typeof onTitle) => { onTitle = fn; };
 let later = 0, drawCost = 0;
 const changed = () => { clearTimeout(later); later = 0; listeners.forEach((fn) => fn()); };
 /** Words arrive faster than anyone reads, so draw them in small groups, and in bigger ones when an answer is long and slow to draw. */
@@ -75,9 +88,9 @@ export const setDrawCost = (ms: number) => { drawCost = ms; };
 
 export async function openChat(id: string) {
   if (live.get(id)?.running || live.get(id)?.compacting) return;
-  const chat = await call<{ items: Item[]; usage?: Usage; meter: Meter }>("GET", `chats/${id}`);
+  const chat = await call<{ items: Item[]; usage?: Usage; meter: Meter; artifacts: Artifact[] }>("GET", `chats/${id}`);
   if (live.get(id)?.running || live.get(id)?.compacting) return;
-  live.set(id, { items: chat.items, running: false, usage: chat.usage, meter: chat.meter });
+  live.set(id, { items: chat.items, running: false, usage: chat.usage, meter: chat.meter, artifacts: chat.artifacts });
   changed();
 }
 export function forgetChat(id: string) { live.delete(id); }
@@ -93,9 +106,16 @@ function apply(l: Live, e: LiveEvent) {
     case "tool": l.items.push({ kind: "tool", id: e.id, name: e.name, input: e.input, status: "running" }); break;
     case "approval": l.approval = e; onMoment("ask"); break;
     case "look": onLook(e.appearance); break;
+    case "draft": l.draft = e.start || !l.draft ? { title: e.title, kind: e.kind, language: e.language, content: e.add } : { ...l.draft, title: e.title, content: l.draft.content + e.add }; break;
+    case "artifact":
+      l.artifacts = [...l.artifacts.filter((a) => a.id !== e.artifact.id), e.artifact];
+      l.made = { id: e.artifact.id, n: (l.made?.n ?? 0) + 1 }; l.draft = undefined;
+      break;
+    case "title": onTitle(); break;
     case "usage": l.usage = e.usage; break;
     case "meter": l.meter = e.meter; break;
     case "result": {
+      l.draft = undefined;
       const t = l.items.find((i) => i.kind === "tool" && i.id === e.id);
       if (t?.kind === "tool") { t.status = e.ok ? "done" : "failed"; t.result = e.text; t.pictures = e.pictures; }
       l.approval = undefined;
@@ -116,7 +136,7 @@ export async function sendMessage(id: string, m: Outgoing) {
     user = { ...items[i], ...(m.text ? { text: m.text } : {}) } as Item;
     items = items.slice(0, i);
   }
-  const l: Live = { items: [...items, user], running: true, usage: before?.usage, meter: before?.meter };
+  const l: Live = { items: [...items, user], running: true, usage: before?.usage, meter: before?.meter, artifacts: before?.artifacts ?? [] };
   live.set(id, l);
   changed();
   let finished = false;
@@ -140,7 +160,9 @@ export async function sendMessage(id: string, m: Outgoing) {
   } catch (e) {
     l.error = finished ? undefined : (e as Error).message;
   }
-  l.running = false;
+  // Going back in the chat can take artifacts away again.
+  if (m.retry) l.artifacts = await call<{ artifacts: Artifact[] }>("GET", `chats/${id}`).then((c) => c.artifacts, () => l.artifacts);
+  l.running = false; l.draft = undefined;
   if (finished) onMoment("done");
   l.approval = undefined;
   for (const i of l.items) if (i.kind === "tool" && i.status === "running") i.status = "failed";
@@ -165,7 +187,7 @@ export async function compactChat(id: string, focus = "") {
   let next: Live = l;
   try {
     const r = await call<{ before: number; after: number; meter: Meter; usage?: Usage; items: Item[] }>("POST", `chats/${id}/clean`, { focus });
-    next = { items: r.items, running: false, usage: r.usage, meter: r.meter, compacted: { text: `Cleaned up: ${short(r.before)} down to ${short(r.after)} tokens.` } };
+    next = { items: r.items, running: false, usage: r.usage, meter: r.meter, artifacts: l.artifacts, compacted: { text: `Cleaned up: ${short(r.before)} down to ${short(r.after)} tokens.` } };
   } catch (e) { l.compacted = { text: (e as Error).message, bad: true }; }
   next.compacting = false;
   live.set(id, next);

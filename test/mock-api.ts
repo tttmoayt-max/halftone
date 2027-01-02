@@ -32,7 +32,9 @@ export async function startMock(script: Script, port = 0) {
         ev("content_block_delta", { index, delta: { type: "signature_delta", signature: "sig" } });
       } else if (b.type === "tool_use") {
         ev("content_block_start", { index, content_block: { ...b, input: {} } });
-        ev("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.input) } });
+        ev("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: "" } });
+        const json = JSON.stringify(b.input), size = reply.delay ? 60 : json.length;
+        for (let i = 0; i < json.length; i += size) { if (res.destroyed) return; ev("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: json.slice(i, i + size) } }); await wait(); }
       } else ev("content_block_start", { index, content_block: b });
       ev("content_block_stop", { index });
     }
@@ -44,14 +46,33 @@ export async function startMock(script: Script, port = 0) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests, close: () => { server.closeAllConnections(); server.close(); } };
 }
 
+const GAME = `<!doctype html><html><head><style>body{margin:0;background:#101426;color:#fff;font-family:sans-serif}canvas{display:block}#s{position:fixed;left:12px;top:8px}</style></head><body><div id="s">Score: 0</div><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), g = c.getContext("2d");
+let speed = 2, x = 200, score = 0;
+const stars = Array.from({ length: 12 }, (_, i) => ({ x: i * 60 + 30, y: -i * 50 }));
+c.width = innerWidth; c.height = innerHeight;
+onmousemove = (e) => { x = e.clientX; };
+(function draw() {
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = "#ffd76a";
+  for (const s of stars) { s.y += speed; if (s.y > c.height) s.y = 0; g.beginPath(); g.arc(s.x, s.y, 7, 0, 7); g.fill(); }
+  g.fillStyle = "#e08a6b"; g.fillRect(x - 40, c.height - 24, 80, 14);
+  requestAnimationFrame(draw);
+})();
+</script></body></html>`;
 /** A small scripted agent for trying the interface without a real key. */
 export const demo: Script = (body) => {
+  if (String(body.system).startsWith("Write a title")) return { content: [{ type: "text", text: /game/.test(JSON.stringify(body.messages)) ? "Star catcher game" : "A quick question" }] };
   const last = body.messages.at(-1);
   if (Array.isArray(last.content) && last.content[0]?.type === "tool_result")
-    return { delay: 30, content: [{ type: "text", text: `The tool said: ${last.content[0].content}` }] };
+    return { delay: 30, content: [{ type: "text", text: /beside the chat/.test(last.content[0].content) ? "Your game is ready. Move the basket with your mouse to catch the stars." : `The tool said: ${last.content[0].content}` }] };
   const t = String(last.content).toLowerCase();
   const use = (name: string, input: object) => ({ stop_reason: "tool_use", content: [{ type: "thinking", thinking: "I should use a tool for this.", signature: "" }, { type: "tool_use", id: `toolu_${body.messages.length}`, name, input }] });
   if (t.startsWith("this chat is being shortened")) return { delay: 40, content: [{ type: "text", text: "They want a garden plan. Tomatoes go in bed A, with basil beside them." }] };
+  if (t.includes("game")) return { ...use("create_artifact", { title: "Star catcher", kind: "html", content: GAME }), delay: 15 };
+  if (t.includes("faster")) return use("edit_artifact", { id: /of (\w{8})\./.exec(JSON.stringify(body.messages))?.[1], edits: [{ old_text: "speed = 2", new_text: "speed = 5" }] });
+  if (t.includes("drawing")) return use("create_artifact", { title: "Two circles", kind: "svg", content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><circle cx="35" cy="30" r="22" fill="#d97757"/><circle cx="65" cy="30" r="22" fill="#6a9bcc" opacity=".8"/></svg>' });
+  if (t.includes("checklist")) return use("create_artifact", { title: "Trip checklist", kind: "markdown", content: "# Trip checklist\n\n- Passport\n- Charger\n\n```js\nconst days = 3; // how long\n```" });
   if (t.includes("write")) return use("write_file", { path: "hello.txt", content: "Hello from Halftone\n" });
   if (t.includes("haunted")) return use("change_look", { theme: "spellbook", colors: { bg: "#120b1c", ink: "#efe6ff", accent: "#9dff57" }, layout: "floating", frame: "neon", emblem: "flame", background: "rain", titleFont: "fantasy", save_as: "Haunted ship" });
   if (t.includes("css")) return use("write_css", { css: ".user{letter-spacing:3px}" });

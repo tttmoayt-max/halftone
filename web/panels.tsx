@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { contrast, DEFAULT_APPEARANCE, OPTIONS, resolveLook, saveLook, SCENES, THEMES, wear, type Appearance, type SceneId } from "../shared/look.ts";
 import { call, type Agent, type AppState, type Note, type Prompt } from "./api.ts";
 import { Check, Choice, Range } from "./fields.tsx";
-import { fileName, saveFile, shrink } from "./files.ts";
+import { STYLES, type Profile } from "../shared/profile.ts";
+import { fileName, readUpload, saveFile, shrink } from "./files.ts";
 import { chime, Emblem, skipCss, ThemeCard } from "./look.tsx";
 import { Connections } from "./servers.tsx";
 import { VoiceTab } from "./talk.tsx";
@@ -33,6 +34,7 @@ const pickFile = (accept: string) => new Promise<File | undefined>((done) => {
 });
 
 const NAMES: Record<string, string> = {
+  home: "Home", soft: "Soft", modern: "Modern", book: "Book",
   classic: "Side panel", top: "Top bar", dock: "Bottom dock", focus: "Slim rail", flat: "Clean", hud: "Spaceship", neon: "Neon", window: "Old computer", sketch: "Hand drawn", raised: "Soft 3D",
   blocks: "Filled", outline: "Outlined", hudmessages: "Spaceship", sound: "Sound ring", core: "Rune core", none: "None", same: "Same as text", future: "Futuristic", console: "Console", fantasy: "Fantasy",
 };
@@ -40,12 +42,12 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 /** Every value of one option, with friendly names. */
 const all = <K extends keyof typeof OPTIONS>(k: K) => OPTIONS[k].map((v) => [v, NAMES[v] ?? cap(v)]) as [Appearance[K], string][];
 
-export type Tab = "voice" | "servers" | "look" | "motion" | "layout" | "text" | "agent" | "prompts" | "key" | "css";
-const TABS: [Tab, string][] = [["look", "Theme"], ["layout", "Shape"], ["agent", "Emblem"], ["text", "Text"], ["motion", "Effects"], ["voice", "Voice"], ["servers", "Connections"], ["prompts", "Prompts"], ["key", "API key"], ["css", "Advanced"]];
+export type Tab = "you" | "voice" | "servers" | "look" | "motion" | "layout" | "text" | "agent" | "prompts" | "key" | "css";
+const TABS: [Tab, string][] = [["you", "You"], ["look", "Theme"], ["layout", "Shape"], ["agent", "Emblem"], ["text", "Text"], ["motion", "Effects"], ["voice", "Voice"], ["servers", "Connections"], ["prompts", "Prompts"], ["key", "API key"], ["css", "Advanced"]];
 
 export function Settings(p: {
   state: AppState; agentTheme: string; dark: boolean; motion: string; start?: Tab; onTheme: (id: string) => void; reload: () => Promise<void>;
-  onAppearance: (a: Appearance, note?: string) => void; onPicture: () => void; onTalk: (t: Talk) => void; onClose: () => void;
+  onAppearance: (a: Appearance, note?: string) => void; onPicture: () => void; onArrange: () => void; onTalk: (t: Talk) => void; onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(p.start ?? (p.state.key.saved ? "look" : "key"));
   const [problem, setProblem] = useState("");
@@ -57,6 +59,7 @@ export function Settings(p: {
       <div class="tabs" role="tablist">{TABS.map(([id, name]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setProblem(""); }}>{name}</button>)}</div>
       {problem && <p class="error banner" role="alert">{problem}</p>}
       <div class="tab-body" key={tab}>
+        {tab === "you" && <You profile={p.state.profile} reload={p.reload} fail={fail} />}
         {tab === "look" && <ThemeTab {...p} a={a} look={look} fail={fail} />}
         {tab === "motion" && <section>
           <Choice label="Movement" value={a.motion} options={[["auto", "Match computer"], ["full", "Full"], ["calm", "Calm"], ["off", "Off"]]} onChange={(motion) => look({ motion })} />
@@ -68,9 +71,12 @@ export function Settings(p: {
           <Check label="Sounds" hint="A soft chime when an answer is ready or the agent needs your approval." checked={a.sounds} onChange={(sounds) => { look({ sounds }); if (sounds) chime("done"); }} />
         </section>}
         {tab === "layout" && <section>
+          <div class="arrange-offer"><div><b>Arrange the screen</b><p class="hint">Drag the list, title bar, conversation, message box, token bar and artifacts anywhere, and change their sizes.</p></div><button class="solid" onClick={p.onArrange}>Arrange</button></div>
           <Choice label="Layout" value={a.layout} options={all("layout")} onChange={(layout) => look({ layout })} />
           <Choice label="Frames and buttons" value={a.frame} options={all("frame")} onChange={(frame) => look({ frame })} />
           <Choice label="Messages" value={a.messages} options={all("messages").map(([v, n]) => [v, v === "comic" ? "Comic balloons" : v === "bubbles" ? "Chat bubbles" : v === "letter" ? "Letters" : n])} onChange={(messages) => look({ messages })} />
+          <Choice label="Message box" value={a.composer} options={[["card", "Card with buttons inside"], ["bar", "One line with buttons beside it"]]} onChange={(composer) => look({ composer })} />
+          <Choice label="Buttons under messages" value={a.actions} options={[["icons", "Icons"], ["words", "Words"]]} onChange={(actions) => look({ actions })} />
           <Choice label="Corners" value={a.corners} options={all("corners")} onChange={(corners) => look({ corners })} />
           <Choice label="Spacing" value={a.spacing} options={all("spacing")} onChange={(spacing) => look({ spacing })} />
           <Choice label="Chat width" value={a.width} options={all("width")} onChange={(width) => look({ width })} />
@@ -86,6 +92,7 @@ export function Settings(p: {
         {tab === "text" && <section>
           <Choice label="Font" value={a.font} options={all("font")} onChange={(font) => look({ font })} />
           <Choice label="Title font" value={a.titleFont} options={all("titleFont")} onChange={(titleFont) => look({ titleFont })} />
+          <Choice label="Answer font" value={a.answerFont} options={all("answerFont")} onChange={(answerFont) => look({ answerFont })} />
           <Choice label="Title effect" value={a.titles} options={all("titles").map(([v, n]) => [v, v === "outline" ? "Pop-out" : n])} onChange={(titles) => look({ titles })} />
           <Range label="Text size" min={13} max={22} value={a.textSize} onChange={(textSize) => look({ textSize })} />
         </section>}
@@ -119,7 +126,9 @@ function ThemeTab(p: { a: Appearance; look: (c: Partial<Appearance>) => void; on
       {p.agentTheme && <p class="notice">The agent you have open uses its own theme, so changes here show with your other agents.</p>}
       <Choice label="Color" value={a.color ? "color" : "gray"} options={[["color", "Full color"], ["gray", "Black and white"]]} onChange={(v) => look({ color: v === "color" })} />
       <div class="themes">
-        {card("system", "Match computer")}
+        {card("tide", "Tide, match computer")}
+        {card("clay", "Clay, match computer")}
+        {card("system", "Black or white, match computer")}
         {THEMES.map((t) => card(t.id, t.name))}
         {card("custom", "Your own colors")}
       </div>
@@ -155,6 +164,60 @@ function ThemeTab(p: { a: Appearance; look: (c: Partial<Appearance>) => void; on
       <p class="hint">Any background works with any theme. Moving ones speed up while an agent is working.</p>
     </section>
   </>;
+}
+
+/** Who the person is, and their writing styles. */
+function You(p: { profile: Profile; reload: () => Promise<void>; fail: (e: Error) => void }) {
+  const [name, setName] = useState(p.profile.name), [about, setAbout] = useState(p.profile.about), [saved, setSaved] = useState(false);
+  const [style, setStyle] = useState({ name: "", text: "" });
+  const save = (change: Partial<Profile>) => call("PUT", "profile", { ...p.profile, ...change }).then(p.reload);
+  return <>
+    <section><form class="stack" onSubmit={(e) => { e.preventDefault(); save({ name, about }).then(() => { setSaved(true); setTimeout(() => setSaved(false), 2000); }, p.fail); }}>
+      <label class="field">What should agents call you?<input value={name} maxLength={60} onInput={(e) => setName(e.currentTarget.value)} /></label>
+      <label class="field">What should every agent know or do?
+        <textarea rows={6} value={about} placeholder="For example: I make a game in Unity. I'm not a programmer, so explain things in plain words." onInput={(e) => setAbout(e.currentTarget.value)} /></label>
+      <div><button class="solid" disabled={name === p.profile.name && about === p.profile.about}>{saved ? "Saved" : "Save"}</button></div>
+      <p class="hint">This is sent to Claude with every message, in all chats with all agents.</p>
+    </form></section>
+    <section>
+      <Check label="Name new chats automatically" hint="Asks Claude Haiku for a short title. It costs a tiny fraction of a cent for each new chat." checked={p.profile.titles} onChange={(titles) => { save({ titles }).catch(p.fail); }} />
+    </section>
+    <section>
+      <h3>Writing styles</h3>
+      <p class="hint">Pick one for a chat with the + button in the message box. {STYLES.map((s) => s.name).join(", ")} come with the app.</p>
+      {p.profile.styles.length > 0 && <ul class="notes">{p.profile.styles.map((s) => <li key={s.id}><span><b>{s.name}</b><br />{s.text.slice(0, 140)}{s.text.length > 140 ? "…" : ""}</span>
+        <button class="link" onClick={() => save({ styles: p.profile.styles.filter((x) => x.id !== s.id) }).catch(p.fail)}>Delete</button></li>)}</ul>}
+      <form class="stack" onSubmit={(e) => { e.preventDefault(); save({ styles: [...p.profile.styles, { id: `my-${crypto.randomUUID()}`, ...style }] }).then(() => setStyle({ name: "", text: "" }), p.fail); }}>
+        <label class="field">Name<input value={style.name} maxLength={40} required onInput={(e) => setStyle({ ...style, name: e.currentTarget.value })} /></label>
+        <label class="field">How should it write?<textarea rows={3} value={style.text} maxLength={5000} required placeholder="Like a friendly pirate, in short sentences" onInput={(e) => setStyle({ ...style, text: e.currentTarget.value })} /></label>
+        <div><button class="solid">Add style</button></div>
+      </form>
+    </section>
+  </>;
+}
+
+/** The files an agent always has at hand. */
+function Knowledge({ agentId }: { agentId: string }) {
+  const [files, setFiles] = useState<{ id: string; name: string; size: number }[]>([]);
+  const [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
+  const load = () => call<typeof files>("GET", `agents/${agentId}/files`).then(setFiles);
+  useEffect(() => { load().catch((e) => setProblem(e.message)); }, [agentId]);
+  const add = async (list: File[]) => {
+    setProblem(""); setBusy(true);
+    try { for (const f of list) { const { name, type, data } = await readUpload(f); await call("POST", `agents/${agentId}/files`, { name, type, data }); } } catch (e) { setProblem((e as Error).message); }
+    await load().catch(() => {});
+    setBusy(false);
+  };
+  return (
+    <section>
+      <h3>Files it always has</h3>
+      <p class="hint">Pictures, PDFs and text files that every chat with this agent can use. They're sent with each message, so big ones cost more.</p>
+      {files.length > 0 && <ul class="notes">{files.map((f) => <li key={f.id}><span>{f.name} <small>{f.size < 1e6 ? `${Math.max(1, Math.round(f.size / 1000))} KB` : `${(f.size / 1e6).toFixed(1)} MB`}</small></span>
+        <button type="button" class="link" onClick={() => call("DELETE", `agents/${agentId}/files/${f.id}`).then(load).catch((e) => setProblem(e.message))}>Remove</button></li>)}</ul>}
+      <div><label class="file-button"><input type="file" multiple disabled={busy} onChange={(e) => { void add([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />{busy ? "Adding" : "Add files"}</label></div>
+      {problem && <p class="error" role="alert">{problem}</p>}
+    </section>
+  );
 }
 
 function KeyTab(p: { state: AppState; reload: () => Promise<void>; fail: (e: Error) => void }) {
@@ -235,7 +298,7 @@ const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", hig
 export type AgentDraft = Omit<Agent, "id" | "createdAt">;
 export const newAgent = (model: string): AgentDraft => ({
   name: "", icon: "●", instructions: "", model, effort: "medium", tone: "natural", length: "natural", starters: [], theme: "", folder: "", customTools: [],
-  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true, servers: true },
+  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true, servers: true, artifacts: true },
 });
 
 export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Agent) => void; onDeleted: () => void; onClose: () => void }) {
@@ -279,6 +342,8 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
           <label class="field">Theme for this agent
             <select value={d.theme} onChange={(e) => set({ theme: e.currentTarget.value })}>
               <option value="">Same as the app</option>
+              <option value="tide">Tide, match computer</option>
+              <option value="clay">Clay, match computer</option>
               {p.state.appearance.mine.map((t) => <option key={t.id} value={t.id}>{t.name} (yours)</option>)}
               {THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               <option value="custom">Your own colors</option>
@@ -299,6 +364,7 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
           <Check label="Read web pages" hint="Opens links that come up in the chat." checked={d.tools.webFetch} onChange={(webFetch) => tool({ webFetch })} />
           <Check label="Run code" hint="For math and data. Runs on Anthropic's computers, not yours, and may cost extra." checked={d.tools.code} onChange={(code) => tool({ code })} />
           <Check label="Notes" hint="Remembers things between chats." checked={d.tools.notes} onChange={(n) => tool({ notes: n })} />
+          <Check label="Artifacts" hint="Makes pages, games, drawings and documents that open beside the chat." checked={d.tools.artifacts} onChange={(artifacts) => tool({ artifacts })} />
           <Check label="Restyle the app" hint="Can change the theme when you ask. Asks you before writing CSS." checked={d.tools.look} onChange={(on) => tool({ look: on })} />
           <Check label="Files" hint="Reads one folder. Asks you before changing any file." checked={d.tools.files} onChange={(files) => tool({ files })} />
           {d.tools.files && <label class="field">Folder<input value={d.folder} placeholder="C:\Users\you\Documents\Agent or /home/you/agent" spellcheck={false} onInput={(e) => set({ folder: e.currentTarget.value })} /></label>}
@@ -308,6 +374,7 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
               onChange={(on) => setDraft((now) => ({ ...now, customTools: [...now.customTools.filter((n) => n !== t.name), ...(on ? [t.name] : [])] }))} />
           ))}
         </section>
+        {id && <Knowledge agentId={id} />}
         {notes.length > 0 && (
           <section><h3>Saved notes</h3>
             <ul class="notes">{notes.map((n) => (
@@ -335,13 +402,22 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
 
 export interface Command { name: string; group: string; run: () => void }
 /** Ctrl+K: jump to anything by typing part of its name. */
-export function QuickMenu(p: { commands: Command[]; onClose: () => void }) {
+export function QuickMenu(p: { commands: Command[]; onChat: (id: string) => Command | undefined; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   useEffect(() => { ref.current?.showModal(); }, []);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = p.commands.filter((c) => words.every((w) => `${c.group} ${c.name}`.toLowerCase().includes(w))).slice(0, 40);
+  const [said, setSaid] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    setSaid([]);
+    if (query.trim().length < 3) return;
+    let old = false;
+    const t = setTimeout(() => call<typeof said>("POST", "search", { q: query }).then((r) => { if (!old) setSaid(r); }, () => {}), 250);
+    return () => { old = true; clearTimeout(t); };
+  }, [query]);
+  const named: (Command & { text?: string })[] = p.commands.filter((c) => words.every((w) => `${c.group} ${c.name}`.toLowerCase().includes(w))).slice(0, 40);
+  const found = [...named, ...said.flatMap((s) => { const c = p.onChat(s.id); return c ? [{ ...c, text: s.text }] : []; })];
   useEffect(() => { ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   const run = (c?: Command) => { if (c) { p.onClose(); c.run(); } };
   return (
@@ -354,7 +430,7 @@ export function QuickMenu(p: { commands: Command[]; onClose: () => void }) {
             if (e.key === "Enter") { e.preventDefault(); run(found[at]); }
           }} />
         <div class="results" role="listbox">{found.map((c, i) => (
-          <button key={`${c.group}${c.name}${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => setAt(i)} onClick={() => run(c)}><span class="name">{c.name}</span><small>{c.group}</small></button>
+          <button key={`${c.group}${c.name}${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => setAt(i)} onClick={() => run(c)}><span class="name">{c.name}{c.text && <small class="said">{c.text}</small>}</span><small>{c.text ? "In a chat" : c.group}</small></button>
         ))}{!found.length && <p class="hint">Nothing matches.</p>}</div>
       </div>
     </dialog>

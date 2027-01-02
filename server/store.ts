@@ -3,11 +3,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { rewindArtifacts } from "./artifacts.ts";
 import { addSpend, chatSize, cleanSaver, type Spend } from "./saver.ts";
 import type { ServerConfig } from "./mcp.ts";
 import { cleanTalk } from "../shared/talk.ts";
 import { cleanMessages, type SharedChat } from "../shared/chats.ts";
-import { cleanAppearance, isTheme } from "../shared/look.ts";
+import { cleanAppearance, DEFAULT_APPEARANCE, isTheme, saveLook, wear } from "../shared/look.ts";
+import { infoOfArtifact, type Artifact, type ArtifactInfo } from "../shared/artifacts.ts";
+import { cleanProfile, styleOf, type Profile } from "../shared/profile.ts";
 
 /** The Claude models offered in the app, with prices in dollars per million tokens. Add a line to offer another. */
 export const MODELS = [
@@ -35,7 +38,7 @@ export interface Agent {
   starters: string[];
   /** A theme for this agent's chats. Empty means the app's own theme. */
   theme: string;
-  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean; /** May use the connected MCP servers. */ servers: boolean };
+  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean; /** May use the connected MCP servers. */ servers: boolean; /** May make things that open beside the chat. */ artifacts: boolean };
   /** Names of drop-in tools (from the tools folder) this agent may use. */
   customTools: string[];
   /** The one folder the file tools can reach. Empty means no folder. */
@@ -45,6 +48,8 @@ export interface Agent {
 
 export interface Note { id: string; text: string; createdAt: string }
 export interface Prompt { id: string; name: string; text: string }
+/** A file every chat with an agent can use. */
+export interface Knowledge { id: string; name: string; type: string; data: string }
 export interface Usage { input: number; output: number; dollars: number }
 
 export interface Chat {
@@ -55,6 +60,11 @@ export interface Chat {
   updatedAt: string;
   messages: Anthropic.Beta.BetaMessageParam[];
   pinned?: boolean;
+  /** Picked for this chat, in place of the agent's own. */
+  model?: string;
+  effort?: Effort;
+  style?: string;
+  artifacts?: Artifact[];
   usage?: Usage;
   container?: { id: string; expiresAt: string };
   /** A clean-up: this summary is sent in place of the messages before upTo. They stay readable in the app. */
@@ -67,10 +77,12 @@ export interface Chat {
   /** Where an imported chat came from. */
   imported?: { from: SharedChat["from"]; source: string; at: string };
 }
-export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean; source?: string; /** Tokens Claude reads when it continues, and what the chat has cost. */ size: number; dollars: number }
+export interface ChatInfo { id: string; agentId: string; title: string; updatedAt: string; pinned: boolean; source?: string; /** Tokens Claude reads when it continues, and what the chat has cost. */ size: number; dollars: number;
+  model?: string; effort?: Effort; style?: string; artifacts?: ArtifactInfo[] }
 const infoOf = (chat: Chat): ChatInfo => {
-  const { id, agentId, title, updatedAt, pinned, imported } = chat;
-  return { id, agentId, title, updatedAt, pinned: !!pinned, size: chatSize(chat), dollars: chat.usage?.dollars ?? 0, ...(imported?.source ? { source: imported.source } : {}) };
+  const { id, agentId, title, updatedAt, pinned, imported, model, effort, style, artifacts } = chat;
+  return { id, agentId, title, updatedAt, pinned: !!pinned, size: chatSize(chat), dollars: chat.usage?.dollars ?? 0, ...(imported?.source ? { source: imported.source } : {}),
+    ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(style ? { style } : {}), ...(artifacts?.length ? { artifacts: artifacts.map(infoOfArtifact) } : {}) };
 };
 
 /** A chat as it goes into an export: words, pictures and files, without tool steps or thinking. */
@@ -105,7 +117,7 @@ export function cleanAgent(raw: unknown, base?: Agent): Agent {
     theme: isTheme(r.theme) ? r.theme : "",
     tools: {
       webSearch: t.webSearch === true, webFetch: t.webFetch === true,
-      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false, servers: t.servers !== false,
+      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false, servers: t.servers !== false, artifacts: t.artifacts !== false,
     },
     customTools: Array.isArray(r.customTools)
       ? r.customTools.filter((n: unknown): n is string => typeof n === "string").slice(0, 100) : [],
@@ -133,6 +145,16 @@ export function cleanPrompts(raw: unknown): Prompt[] {
     .filter((p) => p.name && p.text);
 }
 
+export type Picks = Pick<Chat, "model" | "effort" | "style">;
+/** What was picked for one chat. Nothing, or something unknown, means the agent's own. */
+export function cleanPicks(raw: any, profile: Profile): Picks {
+  return {
+    ...("model" in raw ? { model: MODELS.find((m) => m.id === raw.model)?.id } : {}),
+    ...("effort" in raw ? { effort: EFFORTS.find((e) => e === raw.effort) } : {}),
+    ...("style" in raw ? { style: styleOf(profile, String(raw.style))?.id } : {}),
+  };
+}
+
 const ID = /^[0-9a-f-]{36}$/;
 
 /** Everything the app remembers, as JSON files in one folder. */
@@ -145,6 +167,7 @@ export class Store {
 
   async init() {
     await fs.mkdir(path.join(this.dir, "chats"), { recursive: true, mode: 0o700 });
+    await this.welcomeLook();
     if ((await this.read<Agent[]>("agents.json")) === undefined) {
       await this.write("agents.json", [cleanAgent({
         name: "Assistant", icon: "◐",
@@ -182,11 +205,23 @@ export class Store {
   removeKey() { return this.change(() => fs.rm(path.join(this.dir, "key.json"), { force: true })); }
 
   // Appearance
-  async appearance() { return cleanAppearance(await this.read("appearance.json")); }
+  async appearance() { const raw = await this.read("appearance.json"); return raw === undefined ? DEFAULT_APPEARANCE : cleanAppearance(raw); }
+  /** Version 2 came with a new look. Puts it on once, and keeps the one the person had among their own themes. */
+  private welcomeLook() {
+    return this.change(async () => {
+      const raw = await this.read<{ version?: number }>("appearance.json");
+      if (!raw || raw.version === 3) return;
+      const before = cleanAppearance(raw);
+      // Version 2 was Halftone 2.0, which started with Clay. Anything else there was the person's own choice.
+      const next = raw.version === 2 ? (before.theme === "clay" && !before.wearing ? wear(before, "tide") : before)
+        : before.mine.length < 40 ? wear(saveLook(before, "My look before 2.0"), "tide") : before;
+      await this.write("appearance.json", { version: 3, ...next });
+    });
+  }
   setAppearance(raw: unknown) {
     return this.change(async () => {
       const a = cleanAppearance(raw);
-      await this.write("appearance.json", a);
+      await this.write("appearance.json", { version: 3, ...a });
       return a;
     });
   }
@@ -204,6 +239,16 @@ export class Store {
       await this.write("prompts.json", prompts);
       return prompts;
     });
+  }
+
+  // The person, and their writing styles
+  async profile() { return cleanProfile(await this.read("profile.json")); }
+  setProfile(raw: unknown) { return this.change(async () => { const p = cleanProfile(raw); await this.write("profile.json", p); return p; }); }
+
+  // Files an agent always has at hand
+  async knowledge(agentId: string) { return ID.test(agentId) ? (await this.read<Knowledge[]>(`knowledge-${agentId}.json`)) ?? [] : []; }
+  changeKnowledge(agentId: string, fn: (all: Knowledge[]) => Knowledge[]) {
+    return this.change(async () => { const all = fn(await this.knowledge(agentId)); await this.write(`knowledge-${agentId}.json`, all, 0); return all; });
   }
 
   // Token saver
@@ -251,6 +296,7 @@ export class Store {
       const notes = await this.allNotes();
       delete notes[id];
       await this.write("notes.json", notes);
+      if (ID.test(id)) await fs.rm(path.join(this.dir, `knowledge-${id}.json`), { force: true });
     });
   }
 
@@ -277,6 +323,22 @@ export class Store {
   }
 
   // Chats
+  /** Finds words in what was said, newest chats first. */
+  async search(query: string, stopped: () => boolean): Promise<{ id: string; text: string }[]> {
+    const q = query.toLowerCase().replace(/\s+/g, " ").trim(), hits: { id: string; text: string }[] = [];
+    if (q.length < 2) return hits;
+    for (const { id } of (await this.chats()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+      if (stopped() || hits.length >= 20) break;
+      for (const m of (await this.chat(id).catch(() => undefined))?.messages ?? []) {
+        const said = (typeof m.content === "string" ? m.content : (m.content ?? []).flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ")).replace(/\s+/g, " ");
+        const at = said.toLowerCase().indexOf(q);
+        if (at < 0) continue;
+        hits.push({ id, text: `${at > 40 ? "…" : ""}${said.slice(Math.max(0, at - 40), at + 100)}` });
+        break;
+      }
+    }
+    return hits;
+  }
   private infos?: Promise<Map<string, ChatInfo>>;
   /** What the chat list needs, read once and then kept up to date, so thousands of chats stay quick. */
   private chatInfos() {
@@ -292,9 +354,9 @@ export class Store {
     return [...(await this.chatInfos()).values()].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
   }
   async chat(id: string) { return ID.test(id) ? this.read<Chat>(`chats/${id}.json`) : undefined; }
-  async addChat(agentId: string): Promise<Chat> {
+  async addChat(agentId: string, picks: Picks = {}): Promise<Chat> {
     const now = new Date().toISOString();
-    const chat: Chat = { id: randomUUID(), agentId, title: "New chat", createdAt: now, updatedAt: now, messages: [] };
+    const chat: Chat = { id: randomUUID(), agentId, title: "New chat", createdAt: now, updatedAt: now, messages: [], ...picks };
     await this.saveChat(chat);
     return chat;
   }
@@ -314,6 +376,18 @@ export class Store {
     };
     await this.saveChat(chat, false);
     return infoOf(chat);
+  }
+  /** A copy of a chat up to and including one of the person's messages, so they can take it another way. */
+  async branchChat(chat: Chat, upTo: number): Promise<Chat> {
+    const now = new Date().toISOString();
+    const { container: _, usage: _u, pinned: _p, context: _c, cacheUntil: _t, trim, imported, ...rest } = structuredClone(chat);
+    const copy: Chat = {
+      ...rest, id: randomUUID(), createdAt: chat.createdAt, updatedAt: now, messages: rest.messages.slice(0, upTo),
+      ...(trim && trim.upTo < upTo ? { trim } : {}), ...(imported ? { imported: { ...imported, source: "" } } : {}),
+    };
+    rewindArtifacts(copy, upTo);
+    await this.saveChat(copy);
+    return copy;
   }
   async removeChat(id: string) {
     if (!ID.test(id)) return;

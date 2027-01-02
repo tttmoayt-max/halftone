@@ -1,5 +1,7 @@
 // Themes and appearance settings, used by both the server and the interface.
 
+import { cleanHud, isArranged, NORMAL, type Hud } from "./hud.ts";
+
 /** The moving backgrounds. Each one is drawn in the theme's own colors (web/scenes.ts). */
 export const SCENES = {
   none: "None", dots: "Halftone dots", stars: "Space", bubbles: "Ocean", fireflies: "Fireflies", rain: "Rain", snow: "Snow",
@@ -12,13 +14,19 @@ export interface Colors { bg: string; ink: string; accent: string }
 
 /** Every choice that shapes the app. Each name here is matched by a rule in web/looks.css, or a drawing in web/emblems.ts or web/cursor.ts. */
 export const OPTIONS = {
-  layout: ["classic", "floating", "top", "dock", "focus"],
-  frame: ["flat", "glass", "hud", "neon", "window", "pixel", "sketch", "raised", "paper"],
-  messages: ["blocks", "outline", "plain", "bubbles", "comic", "terminal", "letter", "hud"],
+  layout: ["home", "classic", "floating", "top", "dock", "focus"],
+  frame: ["flat", "glass", "hud", "neon", "window", "pixel", "sketch", "raised", "paper", "soft"],
+  messages: ["soft", "blocks", "outline", "plain", "bubbles", "comic", "terminal", "letter", "hud"],
   emblem: ["halftone", "orb", "planet", "radar", "pixel", "crystal", "flower", "flame", "sound", "core"],
   cursor: ["none", "stardust", "bubbles", "sparks", "petals", "pixels", "ink"],
-  font: ["sans", "serif", "mono", "rounded", "typewriter", "future", "pixel", "handwritten", "console", "bubbly", "fantasy"],
-  titleFont: ["same", "sans", "serif", "mono", "rounded", "typewriter", "future", "pixel", "handwritten", "console", "bubbly", "fantasy"],
+  font: ["sans", "modern", "book", "serif", "mono", "rounded", "typewriter", "future", "pixel", "handwritten", "console", "bubbly", "fantasy"],
+  titleFont: ["same", "sans", "modern", "book", "serif", "mono", "rounded", "typewriter", "future", "pixel", "handwritten", "console", "bubbly", "fantasy"],
+  /** What the agent's answers are written in. */
+  answerFont: ["same", "sans", "modern", "book", "serif", "mono", "rounded", "typewriter", "future", "pixel", "handwritten", "console", "bubbly", "fantasy"],
+  /** The message box: one line with buttons beside it, or a card with its buttons underneath the words. */
+  composer: ["bar", "card"],
+  /** The buttons under a message. */
+  actions: ["words", "icons"],
   titles: ["plain", "glow", "outline", "gradient", "glitch", "engraved"],
   spacing: ["compact", "normal", "roomy"],
   corners: ["square", "soft", "round"],
@@ -34,7 +42,7 @@ type Picks = { [K in keyof Options]: Options[K][number] };
 export type Design = Omit<Picks, "sidebar" | "motion">;
 
 export const PLAIN: Design = {
-  layout: "classic", frame: "flat", messages: "blocks", emblem: "halftone", cursor: "none", font: "sans", titleFont: "same", titles: "plain",
+  layout: "classic", frame: "flat", messages: "blocks", emblem: "halftone", cursor: "none", font: "sans", titleFont: "same", answerFont: "same", titles: "plain", composer: "bar", actions: "words",
   spacing: "normal", corners: "square", width: "normal", entrance: "rise", working: "dots",
 };
 export interface Theme extends Colors { id: string; name: string; scene: SceneId; design: Partial<Design> }
@@ -42,8 +50,23 @@ export interface Theme extends Colors { id: string; name: string; scene: SceneId
 const theme = (id: string, name: string, bg: string, ink: string, accent: string, scene: SceneId, design: Partial<Design> = {}): Theme =>
   ({ id, name, bg, ink, accent, scene, design });
 
+/** The look that new copies of Halftone start with. */
+const TIDE: Partial<Design> = {
+  layout: "home", frame: "soft", messages: "soft", font: "modern", corners: "round", composer: "card", actions: "icons", entrance: "rise", working: "wave",
+};
+/** A calm, paper-like look. */
+const CLAY: Partial<Design> = {
+  layout: "home", frame: "soft", messages: "soft", font: "modern", titleFont: "book", answerFont: "book", corners: "round", composer: "card", actions: "icons", entrance: "fade", working: "pulse",
+};
+/** Themes that are really two, one for when the computer is set to light and one for dark. */
+const PAIRS: Record<string, [string, string]> = { system: ["light", "dark"], tide: ["tide-light", "tide-dark"], clay: ["clay-light", "clay-dark"] };
+
 /** Add a theme by adding a line: colors, background, then anything that differs from PLAIN. */
 export const THEMES: Theme[] = [
+  theme("tide-light", "Tide, light", "#f4f7f8", "#0f1a1f", "#0a6075", "none", TIDE),
+  theme("tide-dark", "Tide, dark", "#10181c", "#e9f1f3", "#5ccbe0", "none", TIDE),
+  theme("clay-light", "Clay, light", "#faf9f5", "#141413", "#b04f2f", "none", CLAY),
+  theme("clay-dark", "Clay, dark", "#262624", "#f7f5ee", "#e08a6b", "none", CLAY),
   theme("light", "White", "#ffffff", "#0a0a0a", "#0a0a0a", "none"),
   theme("dark", "Black", "#0a0a0a", "#f5f5f5", "#f5f5f5", "none"),
   theme("halftone", "Halftone", "#ffffff", "#0a0a0a", "#0a0a0a", "dots", { layout: "floating", messages: "outline", titles: "outline" }),
@@ -82,7 +105,7 @@ export const THEMES: Theme[] = [
 ];
 
 export type Appearance = Picks & {
-  /** A theme id, "system" (white or black to match the computer) or "custom". */
+  /** A theme id, "system", "tide" or "clay" (light or dark to match the computer), or "custom". */
   theme: string;
   /** The saved theme this look came from, if any. */
   wearing: string;
@@ -95,35 +118,40 @@ export type Appearance = Picks & {
   textSize: number;
   sounds: boolean;
   css: string;
+  /** Where the pieces of the screen were moved to. It stays when the theme changes. */
+  hud: Hud;
   /** Themes the person saved. */
   mine: SavedLook[];
 };
 export type Look = Omit<Appearance, "mine">;
 export interface SavedLook { id: string; name: string; look: Look }
 
-export const DEFAULT_APPEARANCE: Appearance = {
+/** Fills in whatever a saved look doesn't say. */
+const BASE: Appearance = {
   ...PLAIN, sidebar: "left", motion: "auto",
   theme: "system", wearing: "", color: true, custom: { bg: "#101418", ink: "#f2f2ee", accent: "#ffb454" }, scene: "theme", sceneStrength: 80,
-  textSize: 16, sounds: false, css: "", mine: [],
+  textSize: 16, sounds: false, css: "", hud: NORMAL, mine: [],
 };
+/** What a new copy of the app looks like. */
+export const DEFAULT_APPEARANCE: Appearance = { ...BASE, ...TIDE, theme: "tide" };
 
 const SAVED = /^mine-[a-z0-9-]{1,60}$/;
 /** Saved themes count even if they're gone: the app then shows its own look. */
 export const isTheme = (id: unknown): id is string =>
-  id === "system" || id === "custom" || THEMES.some((t) => t.id === id) || (typeof id === "string" && SAVED.test(id));
+  Object.hasOwn(PAIRS, String(id)) || id === "custom" || THEMES.some((t) => t.id === id) || (typeof id === "string" && SAVED.test(id));
 
 /** Puts on a whole theme: its colors, shapes, fonts, emblem and effects. */
 export function wear(a: Appearance, id: string): Appearance {
   const saved = a.mine.find((m) => m.id === id);
-  if (saved) return { ...saved.look, wearing: id, mine: a.mine, motion: a.motion, sounds: a.sounds, sidebar: a.sidebar, textSize: a.textSize };
+  if (saved) return { ...saved.look, wearing: id, hud: isArranged(saved.look.hud) ? saved.look.hud : a.hud, mine: a.mine, motion: a.motion, sounds: a.sounds, sidebar: a.sidebar, textSize: a.textSize };
   if (id === "custom") return { ...a, theme: id, wearing: "" };
   if (SAVED.test(id)) return a;
-  return { ...a, ...PLAIN, ...THEMES.find((t) => t.id === id)?.design, theme: id, wearing: "", scene: "theme", css: "" };
+  return { ...a, ...PLAIN, ...THEMES.find((t) => t.id === (PAIRS[id]?.[0] ?? id))?.design, theme: id, wearing: "", scene: "theme", css: "" };
 }
 
 export function cleanAppearance(raw: unknown): Appearance {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
-  const d = DEFAULT_APPEARANCE;
+  const d = BASE;
   const number = (v: unknown, min: number, max: number, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
   const color = (v: unknown, fallback: string) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback);
@@ -145,6 +173,7 @@ export function cleanAppearance(raw: unknown): Appearance {
     textSize: number(r.textSize, 13, 22, d.textSize),
     sounds: r.sounds === true,
     css: typeof r.css === "string" ? r.css.slice(0, 20_000) : "",
+    hud: cleanHud(r.hud),
     mine: (Array.isArray(r.mine) ? r.mine : []).slice(0, 40).flatMap((m: any): SavedLook[] => {
       if (!m || typeof m.id !== "string" || !SAVED.test(m.id)) return [];
       const { mine: _, ...look } = cleanAppearance({ ...m.look, mine: [] });
@@ -180,7 +209,7 @@ export const rgba = (hex: string, alpha: number) => `rgba(${channels(hex).join("
 
 /** The colors and background to draw, after "match computer", black and white, and overrides. */
 export function resolveLook(a: Appearance, computerIsDark: boolean): Colors & { scene: SceneId | "picture" } {
-  const id = a.theme === "system" ? (computerIsDark ? "dark" : "light") : a.theme;
+  const id = PAIRS[a.theme]?.[computerIsDark ? 1 : 0] ?? a.theme;
   const t = THEMES.find((x) => x.id === id) ?? THEMES[0];
   const base: Colors = a.theme === "custom" ? a.custom : t;
   const scene = a.scene !== "theme" ? a.scene : a.theme === "custom" ? "none" : t.scene;

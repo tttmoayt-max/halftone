@@ -18,6 +18,7 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), "halftone-"));
 const folder = await fs.mkdtemp(path.join(os.tmpdir(), "halftone-work-"));
 const store = new Store(dir);
 await store.init();
+await store.setProfile({ titles: false }); // so the last request is always the answer
 const app = createApp({ store, custom: [], problems: [], publicDir: dir });
 await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
 const port = (app.address() as AddressInfo).port;

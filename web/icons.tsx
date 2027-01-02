@@ -1,0 +1,13 @@
+/** Line icons, drawn here so there's nothing to download. Each one is a path in a 24 by 24 square. */
+const PATHS = {
+  plus: "M12 5v14M5 12h14", up: "M12 19V5M5.500 11.500 12 5l6.500 6.500", stop: "M7 7h10v10H7z", down: "m6 9 6 6 6-6", right: "m9 6 6 6-6 6", close: "M6 6l12 12M18 6 6 18", check: "m5 12.500 4.500 4.500L19 7.500",
+  side: "M4 5h16v14H4zM9.500 5v14", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", chats: "M4 5h16v11H10l-4 3.500V16H4z", agents: "M4 7.500h16V19H4zM7 4.500h10", artifacts: "M5 5h6v6H5zM13 13h6v6h-6zM16 4.500l3.500 6h-7zM8 13a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  move: "M12 3v18M3 12h18M9.500 5.500 12 3l2.500 2.500M9.500 18.500 12 21l2.500-2.500M5.500 9.500 3 12l2.500 2.500M18.500 9.500 21 12l-2.500 2.500",
+  more: "M6 12h.01M12 12h.01M18 12h.01", copy: "M9 9h10v11H9zM6 15H5V4h10v2", edit: "M5 19h3.500L19 8.500 15.500 5 5 15.500z", retry: "M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4", speak: "M5 9.500v5h3.500L13 18V6L8.500 9.500zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11", quiet: "M5 9.500v5h3.500L13 18V6L8.500 9.500zM16.500 9.500l4 5M20.500 9.500l-4 5",
+  star: "m12 4 2.500 5.200 5.700.8-4.100 4 1 5.600-5.100-2.700-5.100 2.700 1-5.600-4.100-4 5.700-.8z", trash: "M5 7h14M9 7V4.500h6V7M7 7l1 13h8l1-13", save: "M12 4v11M7 10.500l5 4.500 5-4.500M5 19.500h14", clip: "M18.500 11.500 12 18a4 4 0 0 1-5.700-5.700l7-7a2.700 2.700 0 0 1 3.800 3.800l-7 7a1.300 1.300 0 0 1-1.900-1.900l6.300-6.300",
+  web: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16", style: "M5 18.500 15.500 8l3 3L8 21.500H5zM13 5l1.500-2M18 6.500l2.500-1M19 10l2 1", plug: "M9 4v4M15 4v4M7 8h10v4a5 5 0 0 1-10 0zM12 17v4", prompt: "M5 5h14M5 10h14M5 15h9", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5",
+  look: "M12 4a8 8 0 0 0 0 16c2 0 2-1.500 1.500-2.500S14 15 16 15h2a3 3 0 0 0 2-3c0-4.500-3.500-8-8-8zM8 11h.01M11 8h.01M15 8.500h.01", chart: "M5 20V11M12 20V5M19 20v-6", bring: "M12 15V4M7 8.500 12 4l5 4.500M5 14v5.500h14V14", code: "m8.500 7-5 5 5 5M15.500 7l5 5-5 5", eye: "M3 12c4.500-7 13.500-7 18 0-4.500 7-13.500 7-18 0zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z",
+  page: "M6 4h8l4 4v12H6zM14 4v4h4", full: "M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5", branch: "M7 4v10M7 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 10c0 4-4 4-7.500 5.500",
+} as const;
+export type IconName = keyof typeof PATHS;
+export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => <svg class={`i i-${name}`} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;

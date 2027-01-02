@@ -178,7 +178,7 @@ export function lookTools(store: Store, agentId: string, changed: (a: Appearance
       input_schema: {
         type: "object", additionalProperties: false,
         properties: {
-          theme: { type: "string", enum: ["system", ...THEMES.map((t) => t.id)], description: "Puts on a whole theme first; the other fields then change parts of it" },
+          theme: { type: "string", enum: ["system", "tide", "clay", ...THEMES.map((t) => t.id)], description: "Puts on a whole theme first; the other fields then change parts of it" },
           colors: { type: "object", properties: { bg: hex, ink: hex, accent: hex }, required: ["bg", "ink", "accent"], additionalProperties: false },
           background: { type: "string", enum: Object.keys(SCENES) },
           background_strength: { type: "integer", minimum: 0, maximum: 100 },
@@ -218,7 +218,7 @@ export function lookTools(store: Store, agentId: string, changed: (a: Appearance
   ];
 }
 
-const RESERVED = new Set(["change_look", "write_css", "web_search", "web_fetch", "list_files", "read_file", "write_file", "edit_file", "read_notes", "save_note", "delete_note"]);
+const RESERVED = new Set(["create_artifact", "edit_artifact", "read_artifact", "change_look", "write_css", "web_search", "web_fetch", "list_files", "read_file", "write_file", "edit_file", "read_notes", "save_note", "delete_note"]);
 const ajv = new Ajv({ strict: false });
 
 /** Loads every drop-in tool. A broken file is reported and skipped. */

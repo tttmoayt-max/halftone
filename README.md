@@ -7,14 +7,20 @@ A desktop app for customizable AI agents, with themes that change everything abo
 - Attach pictures, PDFs and text files
 - Web search, web page reading, running code, notes that last between chats, and files in one folder you choose
 - Asks you before it changes any file
-- 19 themes that change the layout, frames, message shapes, fonts, emblem, background and pointer effects, not only the colors: Space, Ocean, Comic book, Old computer, Spellbook, 8-bit quest and more, each in full color or black and white
+- A familiar chat layout: one list of chats, a home page with a message box in the middle, and light and dark that follow your computer
+- Arrange the screen: drag the chat list, title bar, conversation, message box, token bar and artifacts anywhere, change their sizes, or start from a ready-made arrangement
+- Artifacts: ask for a game, web page, drawing or document, and it opens beside the chat while it's written. Every version is kept, and you can copy or download it
+- Choose the model, how hard it thinks and a writing style for each chat
+- Give an agent files it always has at hand, and tell every agent your name and what to know about you
+- Chats name themselves, and search looks inside them
+- 23 themes that change the layout, frames, message shapes, fonts, emblem, background and pointer effects, not only the colors: Space, Ocean, Comic book, Old computer, Spellbook, 8-bit quest and more, each in full color or black and white
 - Change any part and save it as your own theme, or tell an agent "make this look like a haunted pirate ship"
 - Give each agent its own theme
 - Bring in your chats from Claude, Claude Code, ChatGPT or another copy of Halftone and pick up where you left off
 - A token bar shows how full a chat is, what you've spent and how long the cache lasts, and cleans up long chats so they cost less
 - Talk instead of typing: the microphone button writes down what you say. Pick your microphone, speaker and voice, hold to talk, or have messages sent and answers read aloud by themselves
 - Use your MCP servers: bring in the ones you set up in Claude Code or Claude Desktop with one click
-- Edit your last message, try an answer again, hear it read aloud, save prompts you reuse (type `/`), and pin, rename and export chats
+- Edit any message (an earlier one continues in a copy of the chat), try an answer again, hear it read aloud, save prompts you reuse (type `/`), and pin, rename and export chats
 - Ctrl+K finds any chat, agent, theme or action
 - Share agents as files, and add your own tools
 
@@ -49,6 +55,20 @@ For Claude Code there's nothing to export. Open Import chats and choose Find Cla
 The file is read on your computer. Nothing is sent to Anthropic until you continue a chat, and then that whole chat is sent, so long chats cost more per message. Words come across, and so does the text of documents when Claude's export includes it. Pictures, other files, projects and memories don't, and neither do the steps an assistant took with its tools.
 
 To back up your chats or move them to another computer, press Ctrl+K and choose Export all chats. That file includes your pictures and files, so keep it private.
+
+## Make it yours
+
+The first start of version 2 puts on the new Tide look. Your look from before is kept under Settings, Theme, Your themes, as "My look before 2.0", and one click puts it back.
+
+Every part is its own choice, so you can mix them: the layout, the frames, the message box (a card, or one line), the buttons under messages (icons or words), the answer font and everything else in Settings. The Home layout works with every theme.
+
+**Arrange the screen** is in the menu under your name, in Settings, Shape, and in Ctrl+K. Drag a piece to move it and drag its edges to change its size. Pieces snap to each other, and whatever you haven't moved makes room. With the keyboard, press Tab to reach a piece, then use the arrow keys, with Shift to change its size. Your arrangement stays when you change themes, and a theme you save remembers its own. Start over puts everything back. In a narrow window the pieces stack up as usual.
+
+Halftone isn't made by Anthropic, and isn't the Claude app. It talks to Claude with your API key.
+
+## Artifacts
+
+An artifact is a page, drawing, document or piece of code that an agent makes beside the chat. Pages can run their own scripts, but they're shut off from the internet, your files, your key and the rest of the app, so things they'd load from a website don't work. Turn artifacts off for an agent under Customize, or with the + button.
 
 ## Use fewer tokens
 
@@ -97,7 +117,7 @@ Open Settings, Connections. Halftone lists the MCP servers it finds in Claude Co
 
 ## Your data
 
-Your key, agents, notes, chats and connections are saved in a folder called `.halftone` in your home folder. The key and your connections' settings are stored there as plain text, so don't share that folder. Messages, and any files or pages the agent reads, are sent to Anthropic to get replies. Exported agents leave out your folder path, notes and chats.
+Your key, agents, notes, chats and connections are saved in a folder called `.halftone` in your home folder. The key and your connections' settings are stored there as plain text, so don't share that folder. Messages, and any files or pages the agent reads, are sent to Anthropic to get replies. Exported agents leave out your folder path, files, notes and chats. New chats are named by Claude Haiku, which costs a tiny fraction of a cent each. You can turn that off in Settings, You.
 
 Web pages and files can contain text that tries to trick an AI. File changes always wait for your approval, so read each one before you allow it. Agents can read files in their folder without asking, so don't choose a folder with secrets in it.
 
@@ -111,6 +131,10 @@ Copy [`tools/roll-dice.ts`](tools/roll-dice.ts), change it, and restart Halftone
 |---|---|
 | `shared/look.ts` | Themes and every look option. Add a theme by adding a line. |
 | `web/looks.css` | Layouts, frames and message shapes |
+| `web/home.css`, `web/side.tsx` | The Home layout, the message card and menus |
+| `server/artifacts.ts`, `web/artifacts.tsx` | Artifacts |
+| `shared/profile.ts` | Your name, what agents should know, and writing styles |
+| `shared/hud.ts`, `web/arrange.tsx` | Moving the pieces of the screen |
 | `web/emblems.ts`, `web/cursor.ts` | Agent emblems and pointer effects |
 | `desktop/` | The desktop window and its build |
 | `shared/chats.ts` | Reading chats from other apps |

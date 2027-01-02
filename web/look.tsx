@@ -1,6 +1,7 @@
 import { toSpeaker } from "./speak.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { brightness, contrast, OPTIONS, resolveLook, wear, type Appearance, type Colors, type Design, type SceneId } from "../shared/look.ts";
+import { applyHud } from "./arrange.tsx";
 import { cursorEffect } from "./cursor.ts";
 import { emblems } from "./emblems.ts";
 import { animate, wake } from "./pace.ts";
@@ -35,10 +36,11 @@ export function applyLook(a: Appearance, look: Colors & { scene: string }, motio
   const root = document.documentElement;
   const set = () => {
     for (const k of Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]) root.dataset[k.toLowerCase()] = a[k];
+    applyHud(a.hud, a.layout);
     Object.assign(root.dataset, { motion, entrance: motion === "off" ? "none" : a.entrance, scene: look.scene });
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", look.bg); // the desktop app matches its window to this
     root.style.fontSize = `${a.textSize}px`;
-    root.style.colorScheme = brightness(look.bg) < 0.2 ? "dark" : "light";
+    root.style.colorScheme = root.dataset.scheme = brightness(look.bg) < 0.2 ? "dark" : "light";
     const on = contrast(look.accent, "#0a0a0a") > contrast(look.accent, "#ffffff") ? "#0a0a0a" : "#ffffff";
     for (const [k, v] of Object.entries({ bg: look.bg, ink: look.ink, accent: look.accent, "on-accent": on })) root.style.setProperty(`--${k}`, v);
     root.style.setProperty("--icon-filter", a.color && look.accent !== look.ink ? "none" : "grayscale(1)");
@@ -178,6 +180,6 @@ export function chime(kind: "done" | "ask") {
 }
 
 export const lookFor = (a: Appearance, agentTheme: string, dark: boolean) => {
-  const appearance = agentTheme ? wear(a, agentTheme) : a;
+  const appearance = agentTheme ? { ...wear(a, agentTheme), hud: a.hud } : a;
   return { appearance, look: resolveLook(appearance, dark) };
 };

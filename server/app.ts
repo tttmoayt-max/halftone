@@ -1,16 +1,18 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Approvals, cleanUp, meterFor, explainError, fileBlocks, makeClient, rewind, runAgent, toItems, type LiveEvent } from "./agent.ts";
+import { allTools, Approvals, cleanUp, meterFor, explainError, fileBlocks, isToolAnswer, makeClient, rewind, runAgent, toItems, type LiveEvent } from "./agent.ts";
 import { cleanShared } from "../shared/chats.ts";
-import { cleanAgent, exportAgent, importAgent, shareChat, EFFORTS, LENGTHS, MODELS, TONES, type Agent, type Chat, type Store } from "./store.ts";
+import { randomUUID } from "node:crypto";
+import { ARTIFACT_RULES, artifactPage } from "./artifacts.ts";
+import { cleanAgent, cleanPicks, exportAgent, importAgent, shareChat, EFFORTS, LENGTHS, MODELS, TONES, type Agent, type Chat, type Store } from "./store.ts";
 import { claudeCodeChats } from "./claude-code.ts";
 import { Servers } from "./mcp.ts";
 import { contextOf, counterFor } from "./context.ts";
 import { askClaude, Plan } from "./plan.ts";
 import { overBudget, reportOf, sentMessages, spentOf } from "./saver.ts";
 import { canSpeak, speakToFile } from "./speak.ts";
-import { toolsFor, type Tool } from "./tools.ts";
+import type { Tool } from "./tools.ts";
 import { Voice } from "./voice.ts";
 
 const MAX_BODY = 2_000_000;
@@ -87,17 +89,19 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
     return { ...more, tools: [...o.custom, ...more.tools.filter((t) => !o.custom.some((c) => c.name === t.name))] };
   };
 
+  const extrasOf = async (agent: Agent) => { const [profile, files] = await Promise.all([store.profile(), store.knowledge(agent.id)]); return { profile, files }; };
+
   /** What fills a chat, or what a new chat with this agent starts with. */
   const contextFor = async (agent: Agent, chat: Chat) => {
-    const [{ tools }, notes, saver, key] = await Promise.all([toolsOf(agent), agent.tools.notes ? store.notes(agent.id) : [], store.saver(), store.key()]);
-    return contextOf({ agent, chat, tools: toolsFor(agent, store, tools), notes: notes.map((n) => n.text), saver, count: key ? counterFor(makeClient(key)) : undefined });
+    const [{ tools }, extras, notes, saver, key] = await Promise.all([toolsOf(agent), extrasOf(agent), agent.tools.notes ? store.notes(agent.id) : [], store.saver(), store.key()]);
+    return contextOf({ agent, chat, extras, tools: allTools(agent, chat, store, tools), notes: notes.map((n) => n.text), saver, count: key ? counterFor(makeClient(key)) : undefined });
   };
 
   const state = async () => {
-    const [talk, connected, key, appearance, agents, chats, prompts, saver, spends] = await Promise.all([store.talk(), store.servers(), store.key(), store.appearance(), store.agents(), store.chats(), store.prompts(), store.saver(), store.spends()]);
+    const [profile, talk, connected, key, appearance, agents, chats, prompts, saver, spends] = await Promise.all([store.profile(), store.talk(), store.servers(), store.key(), store.appearance(), store.agents(), store.chats(), store.prompts(), store.saver(), store.spends()]);
     return {
       key: key ? { saved: true, end: key.slice(-4) } : { saved: false },
-      talk, canSpeak, servers: connected.filter((s) => s.on).map((s) => s.name), appearance, agents, chats, prompts, saver, spent: spentOf(spends), models: MODELS, efforts: EFFORTS, tones: TONES, lengths: LENGTHS, problems: o.problems, dataDir: store.dir,
+      profile, talk, canSpeak, servers: connected.filter((s) => s.on).map((s) => s.name), appearance, agents, chats, prompts, saver, spent: spentOf(spends), models: MODELS, efforts: EFFORTS, tones: TONES, lengths: LENGTHS, problems: o.problems, dataDir: store.dir,
       customTools: o.custom.map((t) => ({ name: t.name, description: t.description, asks: t.needsApproval !== false })),
     };
   };
@@ -126,8 +130,9 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         content = !text ? last : typeof last === "string" ? text : [...last.filter((b) => b.type !== "text"), { type: "text", text }];
       }
       if (!content.length) throw new HttpError(400, "Write a message first.");
-      if (JSON.stringify(sentMessages(chat)).length + JSON.stringify(content).length > MAX_FILES)
-        throw new HttpError(413, "This chat has too many large files. Clean it up or start a new one.");
+      const extras = await extrasOf(agent);
+      if (JSON.stringify(sentMessages(chat)).length + JSON.stringify(content).length + extras.files.reduce((n, f) => n + f.data.length, 0) > MAX_FILES)
+        throw new HttpError(413, "This chat and the agent's files are too large together. Clean the chat up, start a new one, or remove some of the agent's files.");
       res.on("close", () => stop.abort()); // closing the page stops the agent, and the spending
       res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
       const live = (e: LiveEvent) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + "\n"); };
@@ -135,7 +140,7 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
         const { tools, starting, failed } = await toolsOf(agent);
         if (starting.length) live({ type: "notice", text: `${starting.join(" and ")} is still starting, so it isn't used for this answer.` });
         if (failed.length && !chat.messages.length) live({ type: "notice", text: `Couldn't connect to ${failed.join(" or ")}. See Settings, Connections.` });
-        await runAgent({ client: makeClient(key), store, agent, chat, custom: tools, approvals, signal: stop.signal, send: live }, content);
+        await runAgent({ client: makeClient(key), store, agent, chat, extras, custom: tools, approvals, signal: stop.signal, send: live }, content);
       } catch (e) {
         if (!stop.signal.aborted) live({ type: "error", text: explainError(e) });
       }
@@ -175,6 +180,11 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       case "DELETE background": await store.removeBackground(); return {};
       case "GET voice": return voice.state();
       case "POST voice": voice.start(); return voice.state();
+      case "PUT profile": return store.setProfile(await body(req));
+      case "POST search": {
+        const q = String((await body(req)).q ?? "").slice(0, 200);
+        return store.search(q, () => res.destroyed);
+      }
       case "PUT talk": return store.setTalk(await body(req));
       case "POST speak": {
         if (!canSpeak) throw new HttpError(501, "Choosing a speaker for reading aloud only works on Windows.");
@@ -222,7 +232,7 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
           if (!key) throw new HttpError(400, "Add your Claude API key first.");
           const over = overBudget(await store.saver(), spentOf(await store.spends()));
           if (over) throw new HttpError(402, over);
-          const done = await cleanUp({ client: makeClient(key), store, agent, chat, custom: (await toolsOf(agent)).tools, signal: stop.signal, focus: String(raw.focus ?? "").slice(0, 2000) })
+          const done = await cleanUp({ client: makeClient(key), store, agent, chat, extras: await extrasOf(agent), custom: (await toolsOf(agent)).tools, signal: stop.signal, focus: String(raw.focus ?? "").slice(0, 2000) })
             .catch((e) => { throw new HttpError(400, explainError(e)); });
           return { ...done, meter: await meterFor(store, chat), usage: chat.usage, items: toItems(chat.messages, chat.trim?.upTo) };
         } finally { busy.delete(id); }
@@ -242,7 +252,26 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       case "GET agents/:id/export": return exportAgent(found(await store.agent(id), "agent"));
       case "GET agents/:id/notes": return store.notes(id);
       case "DELETE agents/:id/notes/:id": await store.removeNote(id, subId); return {};
-      case "POST chats": { const raw = await body(req); found(await store.agent(String(raw.agentId)), "agent"); return store.addChat(String(raw.agentId)); }
+      case "GET agents/:id/files": return (await store.knowledge(id)).map(({ data, ...f }) => ({ ...f, size: f.type === "text/plain" ? data.length : Math.round(data.length * 0.75) }));
+      case "POST agents/:id/files": {
+        found(await store.agent(id), "agent");
+        const f = await body(req, MAX_FILES), file = { id: randomUUID(), name: String(f.name ?? "File").slice(0, 200), type: String(f.type), data: f.data };
+        try { fileBlocks([file]); } catch (e) { throw new HttpError(400, (e as Error).message); }
+        await store.changeKnowledge(id, (all) => {
+          if (all.length >= 20) throw new HttpError(400, "An agent can have up to 20 files. Remove one first.");
+          if ([...all, file].reduce((n, x) => n + x.data.length, 0) > MAX_FILES / 2) throw new HttpError(400, "That would make this agent's files too large. The limit is about 7 MB in all.");
+          return [...all, file];
+        });
+        return {};
+      }
+      case "DELETE agents/:id/files/:id": await store.changeKnowledge(id, (all) => all.filter((f) => f.id !== subId)); return {};
+      case "POST chats": { const raw = await body(req); found(await store.agent(String(raw.agentId)), "agent"); return store.addChat(String(raw.agentId), cleanPicks(raw, await store.profile())); }
+      case "POST chats/:id/branch": {
+        if (busy.has(id)) throw new HttpError(409, "The agent is still working in this chat.");
+        const c = found(await store.chat(id), "chat"), at = Number((await body(req)).at);
+        const asked = c.messages.flatMap((m, i) => (m.role === "user" && !isToolAnswer(m) ? [i] : []));
+        return { id: (await store.branchChat(c, found(asked[at], "message") + 1)).id };
+      }
       case "GET claude-code": return claudeCodeChats();
       case "POST import-chats": {
         const raw = await body(req, MAX_FILES);
@@ -264,13 +293,14 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       }
       case "GET chats/:id": {
         const c = found(await store.chat(id), "chat");
-        return { id: c.id, agentId: c.agentId, title: c.title, items: toItems(c.messages, c.trim?.upTo), usage: c.usage, meter: await meterFor(store, c) };
+        return { id: c.id, agentId: c.agentId, title: c.title, items: toItems(c.messages, c.trim?.upTo), usage: c.usage, artifacts: c.artifacts ?? [], meter: await meterFor(store, c) };
       }
       case "PUT chats/:id": {
         const raw = await body(req);
         const c = busy.get(id)?.chat ?? found(await store.chat(id), "chat"); // a running chat is saved from memory
         if (typeof raw.title === "string" && raw.title.trim()) c.title = raw.title.trim().slice(0, 100);
         if (typeof raw.pinned === "boolean") c.pinned = raw.pinned;
+        Object.assign(c, cleanPicks(raw, await store.profile()));
         await store.saveChat(c, false);
         return {};
       }
@@ -290,7 +320,7 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
   }
 
   const server = http.createServer(async (req, res) => {
-    res.setHeader("content-security-policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader("content-security-policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'self'; frame-ancestors 'none'");
     res.setHeader("x-content-type-options", "nosniff");
     // Keeps other sites out of this page's process, which lets the speech model use several processor cores.
     res.setHeader("cross-origin-opener-policy", "same-origin");
@@ -304,6 +334,14 @@ export function createApp(o: { store: Store; custom: Tool[]; problems: string[];
       if (pathname.startsWith("/api/")) {
         const result = await api(req, res, pathname.slice(5).split("/").map(decodeURIComponent));
         if (result !== undefined) res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
+        return;
+      }
+      if (pathname.startsWith("/artifact/")) {
+        const [chatId, artifactId, version] = pathname.slice(10).split("/");
+        const a = found((busy.get(chatId)?.chat ?? (await store.chat(chatId)))?.artifacts?.find((x) => x.id === artifactId), "artifact");
+        const { content } = found(a.versions[Number(version)], "version");
+        res.setHeader("content-security-policy", ARTIFACT_RULES);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(artifactPage(a, content));
         return;
       }
       if (pathname.startsWith("/voice-model/moonshine/")) {
