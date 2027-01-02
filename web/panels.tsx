@@ -63,10 +63,12 @@ export function Settings(p: {
         {tab === "look" && <ThemeTab {...p} a={a} look={look} fail={fail} />}
         {tab === "motion" && <section>
           <Choice label="Movement" value={a.motion} options={[["auto", "Match computer"], ["full", "Full"], ["calm", "Calm"], ["off", "Off"]]} onChange={(motion) => look({ motion })} />
-          <p class="hint">Off also saves battery. Match computer turns animation off if your computer is set to reduce motion.</p>
+          <p class="hint">Off also saves battery. Match computer turns animation off if your computer is set to reduce motion, except the small spinner while an agent works.</p>
           <Choice label="How messages arrive" value={a.entrance} options={[["rise", "Rise"], ["fade", "Fade"], ["pop", "Pop"], ["slide", "Slide"], ["none", "Just appear"]]} onChange={(entrance) => look({ entrance })} />
-          <Choice label="While the agent works" value={a.working} options={[["dots", "Dots"], ["wave", "Wave"], ["orbit", "Orbit"], ["bar", "Bar"], ["pulse", "Pulse"], ["emblem", "Emblem"]]} onChange={(working) => look({ working })} />
-          {a.working !== "emblem" && <div class="try"><span class={`working ${a.working}`}><i /><i /><i /><i /><i /></span></div>}
+          <Choice label="What you see while an agent works" value={a.steps} options={[["tasks", "Task list"], ["line", "One line"], ["all", "Every step"]]} onChange={(steps) => look({ steps })} />
+          <p class="hint">You're always asked before anything that needs your OK. Every step also shows its thinking and each tool it uses, in old chats too.</p>
+          {a.steps !== "tasks" && <Choice label="Working animation" value={a.working} options={[["dots", "Dots"], ["wave", "Wave"], ["orbit", "Orbit"], ["bar", "Bar"], ["pulse", "Pulse"], ["emblem", "Emblem"]]} onChange={(working) => look({ working })} />}
+          {a.steps !== "tasks" && a.working !== "emblem" && <div class="try"><span class={`working ${a.working}`}><i /><i /><i /><i /><i /></span></div>}
           <Choice label="Pointer trail" value={a.cursor} options={all("cursor")} onChange={(cursor) => look({ cursor })} />
           <Check label="Sounds" hint="A soft chime when an answer is ready or the agent needs your approval." checked={a.sounds} onChange={(sounds) => { look({ sounds }); if (sounds) chime("done"); }} />
         </section>}
@@ -298,7 +300,7 @@ const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", hig
 export type AgentDraft = Omit<Agent, "id" | "createdAt">;
 export const newAgent = (model: string): AgentDraft => ({
   name: "", icon: "●", instructions: "", model, effort: "medium", tone: "natural", length: "natural", starters: [], theme: "", folder: "", customTools: [],
-  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true, servers: true, artifacts: true },
+  tools: { webSearch: true, webFetch: true, notes: true, files: false, code: false, look: true, servers: true, artifacts: true, tasks: true },
 });
 
 export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Agent) => void; onDeleted: () => void; onClose: () => void }) {
@@ -364,6 +366,7 @@ export function AgentPanel(p: { state: AppState; agent?: Agent; onSaved: (a: Age
           <Check label="Read web pages" hint="Opens links that come up in the chat." checked={d.tools.webFetch} onChange={(webFetch) => tool({ webFetch })} />
           <Check label="Run code" hint="For math and data. Runs on Anthropic's computers, not yours, and may cost extra." checked={d.tools.code} onChange={(code) => tool({ code })} />
           <Check label="Notes" hint="Remembers things between chats." checked={d.tools.notes} onChange={(n) => tool({ notes: n })} />
+          <Check label="Task list" hint="Shows a short list of what it's doing while it works on bigger requests." checked={d.tools.tasks} onChange={(tasks) => tool({ tasks })} />
           <Check label="Artifacts" hint="Makes pages, games, drawings and documents that open beside the chat." checked={d.tools.artifacts} onChange={(artifacts) => tool({ artifacts })} />
           <Check label="Restyle the app" hint="Can change the theme when you ask. Asks you before writing CSS." checked={d.tools.look} onChange={(on) => tool({ look: on })} />
           <Check label="Files" hint="Reads one folder. Asks you before changing any file." checked={d.tools.files} onChange={(files) => tool({ files })} />

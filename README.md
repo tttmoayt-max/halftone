@@ -9,6 +9,7 @@ A desktop app for customizable AI agents, with themes that change everything abo
 - Asks you before it changes any file
 - A familiar chat layout: one list of chats, a home page with a message box in the middle, and light and dark that follow your computer
 - Arrange the screen: drag the chat list, title bar, conversation, message box, token bar and artifacts anywhere, change their sizes, or start from a ready-made arrangement
+- A calm view of the work: a short task list with a spinner on the current step, in place of everything the agent does. Settings, Effects can switch it to one line or every step
 - Artifacts: ask for a game, web page, drawing or document, and it opens beside the chat while it's written. Every version is kept, and you can copy or download it
 - Choose the model, how hard it thinks and a writing style for each chat
 - Give an agent files it always has at hand, and tell every agent your name and what to know about you
@@ -134,6 +135,7 @@ Copy [`tools/roll-dice.ts`](tools/roll-dice.ts), change it, and restart Halftone
 | `web/home.css`, `web/side.tsx` | The Home layout, the message card and menus |
 | `server/artifacts.ts`, `web/artifacts.tsx` | Artifacts |
 | `shared/profile.ts` | Your name, what agents should know, and writing styles |
+| `shared/tasks.ts`, `web/tasks.tsx` | The task list |
 | `shared/hud.ts`, `web/arrange.tsx` | Moving the pieces of the screen |
 | `web/emblems.ts`, `web/cursor.ts` | Agent emblems and pointer effects |
 | `desktop/` | The desktop window and its build |

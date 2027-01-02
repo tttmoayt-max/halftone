@@ -182,3 +182,18 @@ pre :is(.hljs-comment, .hljs-quote, .hljs-meta) { color: var(--c-note); } pre :i
 :root[data-arranged] .stage { min-width: 0; }
 :root[data-arranged] .chat:not(.is-empty) { justify-content: flex-end; }
 :root[data-layout="home"][data-arranged] .is-empty { padding-bottom: 0; }
+
+/* What an agent is doing, in place of each step */
+.tasks { display: grid; gap: .85rem; width: 100%; padding: 1rem 1.15rem; background: color-mix(in srgb, var(--ink) 2.5%, var(--bg)); border: 1px solid var(--line); border-radius: min(max(var(--radius), 2px), 14px); text-shadow: none; }
+.tasks p { font-weight: 600; }
+.tasks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+.tasks li { position: relative; display: flex; align-items: center; gap: .7rem; color: var(--soft); } .tasks li.in_progress { color: var(--ink); }
+.task-mark { position: relative; display: grid; place-items: center; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%; border: 1.5px dashed currentColor; }
+.task-mark.completed { border-style: solid; } .task-mark .i { stroke-width: 2.6; }
+.task-mark.in_progress { border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; }
+.clock { margin-left: auto; font-variant-numeric: tabular-nums; } .working-line { display: flex; align-items: center; gap: .8rem; } .working-line .clock { margin: 0; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* This one says work is going on, so it turns even if the computer asks for less motion, only slower. Choosing Off in Halftone stops it. */
+:root:not([data-still="true"]) .task-mark.spin { animation: spin .9s linear infinite; }
+:root[data-motion="off"]:not([data-still="true"]) .task-mark.spin { animation-duration: 1.8s; }
+@keyframes spin { to { transform: rotate(1turn); } }

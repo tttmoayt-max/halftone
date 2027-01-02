@@ -6,6 +6,8 @@ import type { Talk } from "../shared/talk.ts";
 import { useLayoutEffect as settled, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ArtifactCard, ArtifactPanel, kindName, type Shown } from "./artifacts.tsx";
 import { settle } from "./arrange.tsx";
+import { TASK_TOOL, taskCards, type Tasks } from "../shared/tasks.ts";
+import { Clock, TaskCard, WorkingCard } from "./tasks.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { Menu, type Entry } from "./menu.tsx";
 import { IDEAS } from "./templates.ts";
@@ -86,6 +88,8 @@ interface MessageProps {
   item: Item; i: number; streaming: boolean; last: boolean; lastUser: boolean; running: boolean; copied: boolean; speaking: boolean; icons: boolean; busy: boolean;
   /** The name of the artifact this step made, if it did. */
   made?: string; madeNote?: string;
+  /** The task list to show here, as text so it's easy to compare. */
+  tasks?: string;
   /** Changes when the item does, because live items are added to in place. */
   version: string;
   on: { current: { copy: (i: number, text: string) => void; speak: (i: number, text: string) => void; retry: () => void; edit: (text: string, i: number) => void; open: (shown: Shown) => void } };
@@ -98,7 +102,8 @@ class Message extends Component<MessageProps> {
   shouldComponentUpdate(next: MessageProps) {
     return (Object.keys(next) as (keyof MessageProps)[]).some((k) => next[k] !== this.props[k]);
   }
-  render({ item, i, streaming, last, lastUser, running, copied, speaking, icons, busy, made, madeNote, on }: MessageProps) {
+  render({ item, i, streaming, last, lastUser, running, copied, speaking, icons, busy, made, madeNote, tasks, on }: MessageProps) {
+    if (tasks) return <div class="message tool-message"><TaskCard tasks={JSON.parse(tasks) as Tasks} live={running} /></div>;
     const card = madeBy(item);
     if (card && made) return <div class="message tool-message"><ArtifactCard title={made} note={madeNote ?? ""} onOpen={() => on.current.open({ id: card[2], version: Number(card[1]) - 1 })} /></div>;
     return (
@@ -159,14 +164,19 @@ export function Chat(p: {
   const lastUser = items.findLastIndex((i) => i.kind === "user");
   const view = useRef({ chat: "", from: 0 });
   const [, showMore] = useState(0);
-  if (!items.length) view.current = { chat: "", from: 0 };
-  else if (view.current.chat !== p.chatId || view.current.from >= items.length) view.current = { chat: p.chatId!, from: Math.max(0, items.length - SHOWN) };
+  if (!items.length || view.current.from >= items.length) view.current = { chat: "", from: 0 };
+  const { steps } = p.appearance, quiet = steps !== "all";
+  const cards = steps === "line" ? new Map<number, Tasks>() : taskCards(items, !!live?.running);
+  /** Everything an agent does on the way to its answer stays out of sight, except what it made. */
+  const hidden = (item: Item, i: number) => !cards.has(i) && ((item.kind === "tool" && item.name === TASK_TOOL) || (quiet && (item.kind === "thinking" || (item.kind === "tool" && !madeBy(item)))));
+  const seenFrom = (end: number) => { let n = 0, i = end; while (i > 0 && n < SHOWN) { i--; if (!hidden(items[i], i)) n++; } return i; };
+  if (items.length && view.current.chat !== `${p.chatId} ${quiet}`) view.current = { chat: `${p.chatId} ${quiet}`, from: seenFrom(items.length) };
   const { from } = view.current;
   const home = p.appearance.layout === "home", icons = p.appearance.actions === "icons", card = p.appearance.composer === "card";
   const artifacts = live?.artifacts ?? [];
-  // Opens what the agent makes as soon as it starts, unless you close it.
+  // When every step shows, this opens what the agent makes as soon as it starts. Otherwise it opens when it's ready.
   const [drafting, setDrafting] = useState(false);
-  useEffect(() => { setDrafting(!!live?.draft); }, [!!live?.draft, p.chatId]);
+  useEffect(() => { setDrafting(!!live?.draft && !quiet); }, [!!live?.draft, p.chatId]);
   const seen = useRef({ chat: "", n: 0 });
   useEffect(() => {
     const n = live?.made?.n ?? 0, same = seen.current.chat === p.chatId;
@@ -179,7 +189,7 @@ export function Chat(p: {
     const s = scroller.current;
     if (!s || !view.current.from || keep.current !== undefined || s.scrollTop > 600) return;
     keep.current = s.scrollHeight - s.scrollTop; // so what you're reading stays where it is
-    view.current.from = Math.max(0, view.current.from - SHOWN);
+    view.current.from = seenFrom(view.current.from);
     showMore((n) => n + 1);
   };
 
@@ -342,11 +352,12 @@ export function Chat(p: {
           )}
           {items.slice(from).map((item, n) => {
             const i = from + n, last = i === items.length - 1, running = !!live?.running;
-            const by = madeBy(item), made = by ? artifacts.find((a) => a.id === by[2]) : undefined;
-            return <Message key={i} item={item} i={i} icons={icons} busy={running || !!live?.compacting} made={made?.title} madeNote={made && `${kindName(made)}${made.versions.length > 1 ? `, version ${by![1]}` : ""}`} version={versionOf(item)} streaming={running && last} last={last} lastUser={i === lastUser}
-              running={running && (last || i === lastUser)} copied={copied === i} speaking={speaking === i} on={on} />;
+            if (hidden(item, i)) return null;
+            const tasks = cards.get(i), by = madeBy(item), made = by ? artifacts.find((a) => a.id === by[2]) : undefined;
+            return <Message key={i} item={item} i={i} icons={icons} busy={running || !!live?.compacting} made={made?.title} madeNote={made && `${kindName(made)}${made.versions.length > 1 ? `, version ${by![1]}` : ""}`} version={versionOf(item)} tasks={tasks && JSON.stringify(tasks)} streaming={running && last} last={last} lastUser={i === lastUser}
+              running={running && (last || i === lastUser || (!!tasks && i > lastUser))} copied={copied === i} speaking={speaking === i} on={on} />;
           })}
-          {live?.draft && <ArtifactCard busy title={live.draft.title || "New artifact"} note="Writing…" onOpen={() => setDrafting(true)} />}
+          {live?.draft && !quiet && <ArtifactCard busy title={live.draft.title || "New artifact"} note="Writing…" onOpen={() => setDrafting(true)} />}
           {live?.approval && p.chatId && (
             <section class="approval" aria-label="Approval needed">
               <h2>Allow {p.agent.name} to {{ write_file: "write a file", edit_file: "edit a file", write_css: "change the app's CSS" }[live.approval.name] ?? ASKING[last(live.approval.name)] ?? `use ${title(live.approval.name)}`}?</h2>
@@ -358,7 +369,9 @@ export function Chat(p: {
               </div>
             </section>
           )}
-          {(live?.running || live?.compacting) && !live.approval && <Working kind={p.appearance.working} emblem={p.appearance.emblem} look={p.look} motion={p.motion} />}
+          {(live?.running || live?.compacting) && !live.approval && (steps !== "tasks"
+            ? <div class="working-line"><Working kind={p.appearance.working} emblem={p.appearance.emblem} look={p.look} motion={p.motion} />{quiet && <Clock since={live.since} />}</div>
+            : !(live.running && [...cards].some(([i, t]) => i > lastUser && t.steps.some((s) => s.status === "in_progress"))) && <WorkingCard text={live.compacting ? "Shortening the chat" : "Working on it"} since={live.since} />)}
           {!p.saver && live?.compacted && <p class={live.compacted.bad ? "error" : "notice"} role="status">{live.compacted.text}</p>}
           {(live?.error || problem) && <p class="error" role="alert">{live?.error || problem}</p>}
         </div>

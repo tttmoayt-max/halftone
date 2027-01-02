@@ -64,6 +64,15 @@ onmousemove = (e) => { x = e.clientX; };
 export const demo: Script = (body) => {
   if (String(body.system).startsWith("Write a title")) return { content: [{ type: "text", text: /game/.test(JSON.stringify(body.messages)) ? "Star catcher game" : "A quick question" }] };
   const last = body.messages.at(-1);
+  const asked = body.messages.findLast((m: any) => m.role === "user" && typeof m.content === "string");
+  if (/plan a trip/i.test(asked?.content ?? "")) {
+    const at = body.messages.length - 1 - body.messages.indexOf(asked), done = at / 2, names = ["Check my notes", "Look up the trains", "Write the plan"];
+    if (done < 3) return { delay: 90, stop_reason: "tool_use", content: [
+      { type: "thinking", thinking: "A secret thought about trains.", signature: "" },
+      { type: "tool_use", id: `toolu_t${body.messages.length}`, name: "task_list", input: { intro: "I'm planning your trip to Rome.", steps: names.map((text, i) => ({ text, status: i < done ? "completed" : i === done ? "in_progress" : "pending" })) } },
+      { type: "tool_use", id: `toolu_n${body.messages.length}`, name: "read_notes", input: {} }] };
+    return { delay: 40, content: [{ type: "text", text: "Your trip is planned. Take the morning train, then walk to the Colosseum." }] };
+  }
   if (Array.isArray(last.content) && last.content[0]?.type === "tool_result")
     return { delay: 30, content: [{ type: "text", text: /beside the chat/.test(last.content[0].content) ? "Your game is ready. Move the basket with your mouse to catch the stars." : `The tool said: ${last.content[0].content}` }] };
   const t = String(last.content).toLowerCase();

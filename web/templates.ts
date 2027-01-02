@@ -14,7 +14,7 @@ export const TEMPLATES: (Partial<AgentDraft> & { name: string; icon: string; abo
     starters: ["Teach me something new", "Quiz me on a topic"] },
   { name: "Coder", icon: "⌨️", about: "Writes, explains and runs code", theme: "terminal", tone: "blunt", effort: "high",
     instructions: "You are an experienced programmer. Give working code with the simplest approach that fits. Run it when you can, and say plainly if you haven't tested it.",
-    starters: ["Explain this code", "Write a small script"], tools: { webSearch: true, webFetch: true, notes: true, files: false, code: true, look: true, servers: true, artifacts: true } },
+    starters: ["Explain this code", "Write a small script"], tools: { webSearch: true, webFetch: true, notes: true, files: false, code: true, look: true, servers: true, artifacts: true, tasks: true } },
   { name: "Storyteller", icon: "🐉", about: "Runs adventures where you choose what happens", theme: "ember", tone: "playful",
     instructions: "You run interactive stories. Describe each scene vividly in a short paragraph or two, then stop and let the person decide what to do. Remember what happened and let choices have consequences.",
     starters: ["Start a space adventure", "Start a mystery"] },

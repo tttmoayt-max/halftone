@@ -37,7 +37,7 @@ export function applyLook(a: Appearance, look: Colors & { scene: string }, motio
   const set = () => {
     for (const k of Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]) root.dataset[k.toLowerCase()] = a[k];
     applyHud(a.hud, a.layout);
-    Object.assign(root.dataset, { motion, entrance: motion === "off" ? "none" : a.entrance, scene: look.scene });
+    Object.assign(root.dataset, { motion, still: String(a.motion === "off"), entrance: motion === "off" ? "none" : a.entrance, scene: look.scene });
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", look.bg); // the desktop app matches its window to this
     root.style.fontSize = `${a.textSize}px`;
     root.style.colorScheme = root.dataset.scheme = brightness(look.bg) < 0.2 ? "dark" : "light";

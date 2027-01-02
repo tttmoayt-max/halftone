@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Ajv } from "ajv";
 import { cleanAppearance, contrast, OPTIONS, resolveLook, saveLook, SCENES, THEMES, wear, type Appearance } from "../shared/look.ts";
+import { TASK_TOOL, tasksFrom } from "../shared/tasks.ts";
 import type { Agent, Store } from "./store.ts";
 
 /** A tool the agent can use. Files in the tools folder export one of these as default. */
@@ -22,6 +23,24 @@ export interface Tool {
   guide?: string;
 }
 export type Result = string | { text: string; pictures: { type: string; data: string }[] };
+
+/** The person sees this list while the agent works, in place of each step. */
+export const taskTool: Tool = {
+  name: TASK_TOOL, needsApproval: false,
+  description: "Show the person a short task list while you work. Call it again with the whole list each time a step finishes, in the same message as your next tool call, so it costs no extra time.",
+  input_schema: {
+    type: "object",
+    properties: {
+      intro: { type: "string", description: "One short, friendly sentence that says what you're doing, such as: I'm planning your trip to Rome." },
+      steps: {
+        type: "array", description: "2 to 7 steps, in order",
+        items: { type: "object", properties: { text: { type: "string", description: "The step in a few plain words, such as: Look up train times" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] } }, required: ["text", "status"], additionalProperties: false },
+      },
+    },
+    required: ["intro", "steps"], additionalProperties: false,
+  },
+  run: (i) => { if (!tasksFrom(i)) throw new Error("The list needs at least one step with text."); return "Shown."; },
+};
 
 const MAX_READ = 200_000;
 const MAX_LIST = 500;
@@ -218,7 +237,7 @@ export function lookTools(store: Store, agentId: string, changed: (a: Appearance
   ];
 }
 
-const RESERVED = new Set(["create_artifact", "edit_artifact", "read_artifact", "change_look", "write_css", "web_search", "web_fetch", "list_files", "read_file", "write_file", "edit_file", "read_notes", "save_note", "delete_note"]);
+const RESERVED = new Set([TASK_TOOL, "create_artifact", "edit_artifact", "read_artifact", "change_look", "write_css", "web_search", "web_fetch", "list_files", "read_file", "write_file", "edit_file", "read_notes", "save_note", "delete_note"]);
 const ajv = new Ajv({ strict: false });
 
 /** Loads every drop-in tool. A broken file is reported and skipped. */

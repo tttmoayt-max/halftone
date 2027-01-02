@@ -38,7 +38,7 @@ export interface Agent {
   starters: string[];
   /** A theme for this agent's chats. Empty means the app's own theme. */
   theme: string;
-  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean; /** May use the connected MCP servers. */ servers: boolean; /** May make things that open beside the chat. */ artifacts: boolean };
+  tools: { webSearch: boolean; webFetch: boolean; notes: boolean; files: boolean; code: boolean; /** May restyle the app. */ look: boolean; /** May use the connected MCP servers. */ servers: boolean; /** May make things that open beside the chat. */ artifacts: boolean; /** Keeps a short task list while it works. */ tasks: boolean };
   /** Names of drop-in tools (from the tools folder) this agent may use. */
   customTools: string[];
   /** The one folder the file tools can reach. Empty means no folder. */
@@ -117,7 +117,7 @@ export function cleanAgent(raw: unknown, base?: Agent): Agent {
     theme: isTheme(r.theme) ? r.theme : "",
     tools: {
       webSearch: t.webSearch === true, webFetch: t.webFetch === true,
-      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false, servers: t.servers !== false, artifacts: t.artifacts !== false,
+      notes: t.notes === true, files: t.files === true, code: t.code === true, look: t.look !== false, servers: t.servers !== false, artifacts: t.artifacts !== false, tasks: t.tasks !== false,
     },
     customTools: Array.isArray(r.customTools)
       ? r.customTools.filter((n: unknown): n is string => typeof n === "string").slice(0, 100) : [],

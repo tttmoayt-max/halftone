@@ -34,12 +34,14 @@ export const OPTIONS = {
   entrance: ["rise", "fade", "pop", "slide", "none"],
   working: ["dots", "wave", "orbit", "bar", "pulse", "emblem"],
   sidebar: ["left", "right"],
+  /** What shows while an agent works: its task list, one line, or every step it takes. */
+  steps: ["tasks", "line", "all"],
   motion: ["auto", "full", "calm", "off"],
 } as const;
 type Options = typeof OPTIONS;
 type Picks = { [K in keyof Options]: Options[K][number] };
-/** What a theme decides. Which side the list is on and how much moves stay up to the person. */
-export type Design = Omit<Picks, "sidebar" | "motion">;
+/** What a theme decides. Which side the list is on, what shows during work and how much moves stay up to the person. */
+export type Design = Omit<Picks, "sidebar" | "steps" | "motion">;
 
 export const PLAIN: Design = {
   layout: "classic", frame: "flat", messages: "blocks", emblem: "halftone", cursor: "none", font: "sans", titleFont: "same", answerFont: "same", titles: "plain", composer: "bar", actions: "words",
@@ -128,7 +130,7 @@ export interface SavedLook { id: string; name: string; look: Look }
 
 /** Fills in whatever a saved look doesn't say. */
 const BASE: Appearance = {
-  ...PLAIN, sidebar: "left", motion: "auto",
+  ...PLAIN, sidebar: "left", steps: "tasks", motion: "auto",
   theme: "system", wearing: "", color: true, custom: { bg: "#101418", ink: "#f2f2ee", accent: "#ffb454" }, scene: "theme", sceneStrength: 80,
   textSize: 16, sounds: false, css: "", hud: NORMAL, mine: [],
 };
@@ -143,7 +145,7 @@ export const isTheme = (id: unknown): id is string =>
 /** Puts on a whole theme: its colors, shapes, fonts, emblem and effects. */
 export function wear(a: Appearance, id: string): Appearance {
   const saved = a.mine.find((m) => m.id === id);
-  if (saved) return { ...saved.look, wearing: id, hud: isArranged(saved.look.hud) ? saved.look.hud : a.hud, mine: a.mine, motion: a.motion, sounds: a.sounds, sidebar: a.sidebar, textSize: a.textSize };
+  if (saved) return { ...saved.look, wearing: id, hud: isArranged(saved.look.hud) ? saved.look.hud : a.hud, mine: a.mine, motion: a.motion, sounds: a.sounds, sidebar: a.sidebar, steps: a.steps, textSize: a.textSize };
   if (id === "custom") return { ...a, theme: id, wearing: "" };
   if (SAVED.test(id)) return a;
   return { ...a, ...PLAIN, ...THEMES.find((t) => t.id === (PAIRS[id]?.[0] ?? id))?.design, theme: id, wearing: "", scene: "theme", css: "" };

@@ -6,7 +6,7 @@ import { artifactTools, partOf, rewindArtifacts } from "./artifacts.ts";
 import { KINDS, type Artifact, type Kind } from "../shared/artifacts.ts";
 import { cleanProfile, styleOf, type Profile } from "../shared/profile.ts";
 import { costOf, cutAt, meterOf, overBudget, sentMessages, sizeOf, spentOf, weigh, type Meter, type SaverSettings } from "./saver.ts";
-import { checkInput, toolsFor, type Result, type Tool } from "./tools.ts";
+import { taskTool, checkInput, toolsFor, type Result, type Tool } from "./tools.ts";
 
 type Param = Anthropic.Beta.BetaMessageParam;
 type Block = Anthropic.Beta.BetaContentBlockParam;
@@ -83,6 +83,7 @@ export function systemPrompt(agent: Agent, chat: Chat, { profile, files }: Extra
   if (agent.tools.files && agent.folder) parts.push("You can work with files in one folder the person chose. They are asked to approve each change, so explain briefly what you are about to change.");
   if (agent.tools.look) parts.push("You live inside an app called Halftone and can restyle it. When the person asks for a different look, change it with your tools straight away, boldly and in one step, then say in a sentence what you did. Leave the look alone otherwise.");
   if (agent.tools.artifacts) parts.push("Put substantial things you make, such as pages, games, drawings, documents and whole code files, in artifacts, which open beside the chat.");
+  if (agent.tools.tasks) parts.push("The person doesn't see your individual steps, only your task list and your answer. When a request needs more than one tool call, start with task_list, sent together with your first other tool call. Keep exactly one step in_progress while you work. Skip it for questions you can answer straight away, and don't repeat the list in your answer.");
   if (files.length) parts.push("The files at the very start of the chat are always there for you to use. The person added them to you, not to their message.");
   if (profile.name) parts.push(`The person's name is ${profile.name}.`);
   if (profile.about) parts.push(`What the person wants you to know and do:\n${profile.about}`);
@@ -306,6 +307,7 @@ export function toItems(messages: Param[], trimmed = 0): Item[] {
 
 /** Everything the agent can use in this chat. */
 export const allTools = (agent: Agent, chat: Chat, store: Store, custom: Tool[], send: (e: LiveEvent) => void = () => {}) => [
+  ...(agent.tools.tasks ? [taskTool] : []),
   ...(agent.tools.artifacts ? artifactTools(chat, (artifact) => send({ type: "artifact", artifact })) : []),
   ...toolsFor(agent, store, custom, (appearance) => send({ type: "look", appearance })),
 ];

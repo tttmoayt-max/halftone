@@ -1,6 +1,6 @@
 {
   "name": "halftone-agent",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "A customizable AI agent app that runs on your computer with your own Claude API key.",
   "license": "MIT",
   "type": "module",

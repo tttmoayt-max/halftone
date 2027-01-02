@@ -53,6 +53,8 @@ export interface Draft { title: string; kind: Kind; language?: string; content: 
 export interface Live {
   items: Item[];
   running: boolean;
+  /** When the current answer began. */
+  since?: number;
   approval?: { id: string; name: string; preview: string; always?: boolean };
   error?: string;
   usage?: Usage;
@@ -136,7 +138,7 @@ export async function sendMessage(id: string, m: Outgoing) {
     user = { ...items[i], ...(m.text ? { text: m.text } : {}) } as Item;
     items = items.slice(0, i);
   }
-  const l: Live = { items: [...items, user], running: true, usage: before?.usage, meter: before?.meter, artifacts: before?.artifacts ?? [] };
+  const l: Live = { items: [...items, user], running: true, since: Date.now(), usage: before?.usage, meter: before?.meter, artifacts: before?.artifacts ?? [] };
   live.set(id, l);
   changed();
   let finished = false;
@@ -182,7 +184,7 @@ export async function answer(id: string, allow: boolean, all = false) {
 export async function compactChat(id: string, focus = "") {
   const l = live.get(id);
   if (!l || l.running || l.compacting) return;
-  l.compacting = true; l.compacted = l.error = undefined;
+  l.compacting = true; l.since = Date.now(); l.compacted = l.error = undefined;
   changed();
   let next: Live = l;
   try {
